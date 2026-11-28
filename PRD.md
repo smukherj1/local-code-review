@@ -143,7 +143,7 @@ The local HTTP/JSON API is the single source of truth for agents. The CLI is a t
   3. for an Outdated Thread, work from the snapshot in the output;
   4. when the list is empty, pass on the reason `pending` gives;
   5. when no server is running, tell the human to run `lcr server start` rather than starting anything itself.
-- **A2.** `lcr skill install` detects which supported agents are installed and copies the skill into each one's skills directory. It installs user-wide by default; `--project` installs into the repo and `--agent <name>` limits it to one agent. Supported agents: Claude Code, Codex, opencode, Antigravity and pi. Each agent's skills paths are kept in a table in the code (see §13).
+- **A2.** `lcr skill install` detects which supported agents are installed and copies the skill into each one's skills directory. It installs user-wide by default; `--project` installs into the repo and `--agent <name>` limits it to one agent. Supported agents: Claude Code, Codex, Antigravity and pi. Each agent's skills paths are kept in a table in the code and confirmed by testing against the real agent before launch (§13).
 - **A3.** `lcr skill print` prints the same content as the Agent Skill (A1), to paste into `AGENTS.md`, `CLAUDE.md` or similar, for agents without skill support.
 
 ### 7.10 Data storage
@@ -194,13 +194,13 @@ Options: `--as <label>` / `LCR_AGENT` (default `agent`) applies to `lcr agent *`
 ## 12. Success criteria
 
 - A developer can go from `lcr server start` to a first Submission in under a minute on a fresh repo.
-- An agent with nothing but the Agent Skill (or `lcr skill print`), when asked, runs `lcr agent pending` once, addresses the Threads, comments and resolves, across at least two Submissions, with no lcr-specific integration code. This is checked against Claude Code, Codex, opencode, Antigravity and pi.
+- An agent with nothing but the Agent Skill (or `lcr skill print`), when asked, runs `lcr agent pending` once, addresses the Threads, comments and resolves, across at least two Submissions, with no lcr-specific integration code. This is checked against Claude Code, Codex, Antigravity and pi.
 - Running with networking disabled has no effect on functionality.
 
 ## 13. Open questions
 
 1. **npm package name.** `lcr` is probably taken on npm, so a scoped or alternative package name is needed. The binary stays `lcr`.
-2. **Skills directories per agent.** The shared Agent Skills format is consistent, but install paths differ and have changed over time. A shared project path, `.agents/skills/`, is emerging, while Claude Code uses `.claude/skills/` and `~/.claude/skills/`. Antigravity ([docs](https://antigravity.google/docs/skills/)) and pi ([docs](https://docs.pi.dev/latest/skills)) both read `.agents/skills/` in the project. Their user-wide paths differ: `~/.gemini/config/skills/` for Antigravity, and `~/.agents/skills/` or `~/.pi/agent/skills/` for pi. The paths for Claude Code, Codex and opencode still need checking against their official docs before launch, especially Codex and opencode.
+2. **Skills directories per agent.** The shared Agent Skills format is consistent, but install paths differ and have changed over time, so none of this is confirmed until it is tested against the real agent. A shared project path, `.agents/skills/`, is emerging: Claude Code uses `.claude/skills/` and `~/.claude/skills/`, while Antigravity ([docs](https://antigravity.google/docs/skills/)) and pi ([docs](https://docs.pi.dev/latest/skills)) both read `.agents/skills/` in the project. Their user-wide paths differ: `~/.gemini/config/skills/` for Antigravity, and `~/.agents/skills/` or `~/.pi/agent/skills/` for pi. Codex needs checking against its official docs. opencode is not a launch target and is served by `lcr skill print` (A3).
 
 ## 14. Future work
 
@@ -221,6 +221,7 @@ Nothing in this section is part of the MVP. It is grouped by milestone.
 - **Desktop notifications.** An optional browser desktop notification (Notification API, permission requested on first use) when new Author activity arrives. Browser-only, with nothing external (SEC4).
 - **MCP adapter.** `lcr agent mcp` (stdio) exposes everything the CLI can do as MCP tools, talking to the same HTTP API ([ADR 0001](./docs/adr/0001-http-api-core-with-cli-and-mcp-adapters.md)).
 - **`lcr data list|reattach|rm`.** Lists orphaned data folders (using the Workspace path recorded per DS3), re-attaches a folder to a moved Workspace, and deletes data.
+- **opencode support in `lcr skill install`.** Until it lands, opencode is served by `lcr skill print` (A3).
 
 ### 14.2 After v1
 
