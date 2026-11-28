@@ -29,7 +29,7 @@ A Review a human Reviewer has explicitly ended; it is kept as read-only history.
 _Avoid_: Closed review, archived review
 
 **Base**:
-The commit the Review's diff is measured against, pinned when the Review starts.
+The commit the Review's diff is measured against, pinned when the Review starts; in a repo with no commits, the empty tree.
 _Avoid_: HEAD (it may diverge from HEAD), target
 
 ### Conversation
@@ -59,7 +59,7 @@ A Comment a Reviewer has written but not yet sent; no other participant can see 
 _Avoid_: Pending comment, unsent comment
 
 **Submission**:
-The act of sending all of a Reviewer's current Drafts as one batch, and the batch itself.
+The act of sending all of a Reviewer's current Drafts as one batch, and (from v1, when Since last Submission compares against it) the batch itself.
 _Avoid_: Round, send, batch
 
 ### Thread status
@@ -71,3 +71,11 @@ _Avoid_: Active, unresolved (as a status name), pending
 **Resolved**:
 A Thread a participant has concluded; any participant may resolve it and any Reviewer may reopen it.
 _Avoid_: Closed, completed, addressed, done
+
+**Waiting on**:
+The role that must act next on an Open Thread, derived from its latest submitted Comment: the Author if a Reviewer wrote it, the Reviewer if an Author did.
+_Avoid_: Assigned to, owner, blocked on
+
+**To-do list**:
+The Open Threads in the active Review that are waiting on a given participant; an Author's to-do list is what it works through.
+_Avoid_: Inbox, queue, pending (as a noun)
