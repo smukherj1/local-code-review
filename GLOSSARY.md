@@ -59,7 +59,7 @@ A Comment a Reviewer has written but not yet sent; no other participant can see 
 _Avoid_: Pending comment, unsent comment
 
 **Submission**:
-The act of sending all of a Reviewer's current Drafts as one batch, and (from v1, when Since last Submission compares against it) the batch itself.
+The act of sending all of a Reviewer's current Drafts as one batch, and the batch itself, which the future Since last Submission view compares against.
 _Avoid_: Round, send, batch
 
 ### Thread status
