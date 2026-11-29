@@ -4,7 +4,8 @@
 
 # Documents
 
-* [PRD](PRD.md)
+* [PRD](docs/PRD.md)
+* [Technical design](docs/DESIGN.md)
 * [Glossary](GLOSSARY.md)
 * [ADRs](docs/adr)
 

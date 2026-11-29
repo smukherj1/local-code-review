@@ -5,8 +5,9 @@
 | **Status** | Draft 3 |
 | **Date** | 2026-11-28 |
 | **Scope** | The MVP. §1–§13 describe only what the MVP builds. Everything planned for later is in §14. |
-| **Vocabulary** | [GLOSSARY.md](./GLOSSARY.md). Capitalised terms (Workspace, Review, Thread, …) are used exactly as defined there. |
-| **Decisions** | [docs/adr/](./docs/adr/) |
+| **Vocabulary** | [GLOSSARY.md](../GLOSSARY.md). Capitalised terms (Workspace, Review, Thread, …) are used exactly as defined there. |
+| **Decisions** | [docs/adr/](./adr/) |
+| **Technical design** | [DESIGN.md](./DESIGN.md) |
 
 ## 1. Summary
 
@@ -35,7 +36,7 @@ Developers need GitHub-style line-anchored review on uncommitted local changes, 
 
 These are permanent, not deferred:
 
-- **Modifying code or history.** lcr never stages, unstages, discards, commits, edits files, or applies suggestions ([ADR 0003](./docs/adr/0003-lcr-never-modifies-code-or-history.md)).
+- **Modifying code or history.** lcr never stages, unstages, discards, commits, edits files, or applies suggestions ([ADR 0003](./adr/0003-lcr-never-modifies-code-or-history.md)).
 - **Hosted or multi-user collaboration.** There are no accounts, sharing, or remote access.
 - **Integration with GitHub, GitLab or other forges.**
 - **Controlling the agent's own network use.** lcr cannot stop an agent from sending code to its model provider.
@@ -124,11 +125,11 @@ Agents identify themselves with a self-reported label (`--as <label>` or `LCR_AG
 - **U3.** A Thread panel lists every Thread, filterable by status, Outdated, and waiting-on. It can be sorted by latest activity, which is how the Reviewer finds what changed since they last looked.
 - **U4.** The tab title shows the number of Open Threads waiting on the Reviewer. lcr has no other notifications.
 - **U5.** Keyboard navigation covers next and previous file, hunk and Thread, starting a comment, Submit, and resolve.
-- **U6.** The UI never offers any action that writes to the working tree or repository (§4, [ADR 0003](./docs/adr/0003-lcr-never-modifies-code-or-history.md)).
+- **U6.** The UI never offers any action that writes to the working tree or repository (§4, [ADR 0003](./adr/0003-lcr-never-modifies-code-or-history.md)).
 
 ### 7.8 Agent protocol
 
-The local HTTP/JSON API is the single source of truth for agents. The CLI is a thin wrapper around it ([ADR 0001](./docs/adr/0001-http-api-core-with-cli-and-mcp-adapters.md)). Agents always act as the Author (§5).
+The local HTTP/JSON API is the single source of truth for agents. The CLI is a thin wrapper around it ([ADR 0001](./adr/0001-http-api-core-with-cli-and-mcp-adapters.md)). Agents always act as the Author (§5).
 
 - **P1.** **To-do list.** The Author's to-do list is the active Review's Open Threads that are waiting on the Author (ST5). When no Review is active, it is empty.
 - **P2.** **`pending` output.** For each to-do Thread: the Thread id; its anchor (`path:start-end` or `workspace`); the anchored code with surrounding context, or, for an Outdated Thread, an Outdated note and its original snapshot; and the full Comment history. The default output is plain text formatted for an LLM to read, and `--json` gives structured output. When the list is empty it says why: no active Review, nothing Submitted yet, or every Open Thread is waiting on the Reviewer.
@@ -148,9 +149,9 @@ The local HTTP/JSON API is the single source of truth for agents. The CLI is a t
 
 ### 7.10 Data storage
 
-- **DS1.** Review data is stored per Workspace under the per-user data directory: `$XDG_DATA_HOME/lcr/workspaces/<hash-of-canonical-path>/`, falling back to `~/.local/share` on Linux and `~/Library/Application Support` on macOS ([ADR 0002](./docs/adr/0002-review-data-in-per-user-data-dir.md)).
+- **DS1.** Review data is stored per Workspace under the per-user data directory: `$XDG_DATA_HOME/lcr/workspaces/<hash-of-canonical-path>/`, falling back to `~/.local/share` on Linux and `~/Library/Application Support` on macOS ([ADR 0002](./adr/0002-review-data-in-per-user-data-dir.md)).
 - **DS2.** lcr writes nothing into the working tree or the VCS metadata directory.
-- **DS3.** Each data folder records the path of the Workspace it belongs to, so orphaned folders (whose Workspace path no longer exists) can be found and removed by hand ([ADR 0002](./docs/adr/0002-review-data-in-per-user-data-dir.md)).
+- **DS3.** Each data folder records the path of the Workspace it belongs to, so orphaned folders (whose Workspace path no longer exists) can be found and removed by hand ([ADR 0002](./adr/0002-review-data-in-per-user-data-dir.md)).
 - **DS4.** The data directory is readable and writable only by the user (`0700`, with the token file at `0600`).
 - **DS5.** Because of DS2, the Base is pinned by SHA with no ref, so after an amend or reset `git gc` could prune it. If the Base is missing, the diff (D1) fails cleanly with a banner.
 
@@ -159,7 +160,7 @@ The local HTTP/JSON API is the single source of truth for agents. The CLI is a t
 - **SEC1.** The server binds to `127.0.0.1` only.
 - **SEC2.** Each launch generates a random token, and every API request must carry it. The browser gets it from the launch URL, swaps it for an `HttpOnly; SameSite=Strict` cookie, and strips it from the address bar. Agents read it from the token file in the data directory and send it as a bearer token.
 - **SEC3.** `Host` and `Origin` headers are checked, which blocks DNS-rebinding and cross-site requests. No CORS is allowed.
-- **SEC4.** lcr makes **zero outbound network calls at runtime**: no CDN assets, telemetry, analytics, update checks or crash reporting. All UI assets are bundled. This can be verified by running with networking disabled.
+- **SEC4.** By default, lcr makes **zero outbound network calls at runtime**: no CDN assets, telemetry, analytics, update checks or crash reporting. All UI assets are bundled. Any future metrics or tracing export is opt-in only and has no built-in destination: the user supplies the endpoint (typically a local collector).
 - **SEC5.** The threat this protects against is any other web page in the user's browser reading their code, or injecting Comments that an agent would treat as instructions.
 
 ## 9. CLI surface (draft)
@@ -180,7 +181,7 @@ Options: `--as <label>` / `LCR_AGENT` (default `agent`) applies to `lcr agent *`
 
 ## 10. Technology and distribution
 
-- TypeScript, built with **Bun**. Published to npm, so users can run it with `npx`/`npm i -g` or `bunx`/`bun add -g`. Because users may run it under either Node or Bun, the published runtime must not depend on Bun-only APIs without a Node fallback.
+- TypeScript, built with **Bun**. Published to npm, so users can run it with `npx`/`npm i -g` or `bunx`/`bun add -g`. The published runtime targets **Node ≥ 24** only. Bun is the development and build tool, and Bun users run lcr under Node through its `node` shebang ([ADR 0004](./adr/0004-node-is-the-only-supported-runtime.md)).
 - VCS access sits behind an interface designed with jj's model in mind, so jj can be added later (§14.2). The MVP has a git implementation only.
 - Supported platforms: Linux and macOS. Windows is best-effort.
 
@@ -195,7 +196,6 @@ Options: `--as <label>` / `LCR_AGENT` (default `agent`) applies to `lcr agent *`
 
 - A developer can go from `lcr server start` to a first Submission in under a minute on a fresh repo.
 - An agent with nothing but the Agent Skill (or `lcr skill print`), when asked, runs `lcr agent pending` once, addresses the Threads, comments and resolves, across at least two Submissions, with no lcr-specific integration code. This is checked against Claude Code, Codex, Antigravity and pi.
-- Running with networking disabled has no effect on functionality.
 
 ## 13. Open questions
 
@@ -219,7 +219,7 @@ Nothing in this section is part of the MVP. It is grouped by milestone.
 - **Open in editor links.** Configurable links from files and Threads (for example `vscode://file/…`, or a command built from `$EDITOR`).
 - **History view.** A read-only list of Completed Reviews, which the MVP already keeps (R4).
 - **Desktop notifications.** An optional browser desktop notification (Notification API, permission requested on first use) when new Author activity arrives. Browser-only, with nothing external (SEC4).
-- **MCP adapter.** `lcr agent mcp` (stdio) exposes everything the CLI can do as MCP tools, talking to the same HTTP API ([ADR 0001](./docs/adr/0001-http-api-core-with-cli-and-mcp-adapters.md)).
+- **MCP adapter.** `lcr agent mcp` (stdio) exposes everything the CLI can do as MCP tools, talking to the same HTTP API ([ADR 0001](./adr/0001-http-api-core-with-cli-and-mcp-adapters.md)).
 - **`lcr data list|reattach|rm`.** Lists orphaned data folders (using the Workspace path recorded per DS3), re-attaches a folder to a moved Workspace, and deletes data.
 - **opencode support in `lcr skill install`.** Until it lands, opencode is served by `lcr skill print` (A3).
 
