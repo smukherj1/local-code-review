@@ -11,7 +11,7 @@
 
 ## 1. Summary
 
-lcr is a web UI that runs locally for reviewing a repository's uncommitted changes and iterating on them with a coding agent. A human Reviewer reads the diff in their browser and opens Threads on lines, ranges or the Workspace as a whole. They send their Drafts to the agent as a Submission. The agent (the Author) reads the Threads, replies, changes the code and resolves Threads, and all of that appears live in the UI. Everything runs on the user's machine: no cloud, no accounts, and no outbound network traffic from lcr itself.
+lcr is a web UI that runs locally for reviewing a repository's uncommitted changes and iterating on them with a coding agent. A human Reviewer reads the diff in their browser and opens Threads on lines, ranges or the Workspace as a whole. They send their Drafts to the agent as a Submission. The agent (the Author) reads the Threads, replies, changes the code and resolves Threads. Replies and resolutions appear live in the UI, and one click on Reload brings in the code changes. Everything runs on the user's machine: no cloud, no accounts, and no outbound network traffic from lcr itself.
 
 lcr works with any agent. Agents talk to it through a local HTTP API via the `lcr` CLI, which works with any agent that can run shell commands, and they learn the workflow from a single shipped Agent Skill.
 
@@ -57,10 +57,10 @@ Agents identify themselves with a self-reported label (`--as <label>` or `LCR_AG
 1. The developer (or their agent) makes changes in a git repo.
 2. The developer runs `lcr server start` anywhere in the repo. The server starts for the **Workspace** (the repo root) and the browser opens.
 3. The UI shows the diff of the working tree against `HEAD`, including untracked files.
-4. The developer opens Line Threads and Workspace Threads. Each one is saved as a **Draft**. The first Thread starts a **Review**, which pins the **Base** to the `HEAD` at that moment.
+4. The developer opens Line Threads and Workspace Threads. Each one is saved as a **Draft**. The first Thread starts a **Review**, which pins the **Base** to the `HEAD` the diff on screen was computed against.
 5. The developer clicks **Submit**. Their Drafts become visible to agents as one **Submission**.
 6. The developer asks the agent to address the review. The agent runs `lcr agent pending` once, edits code, comments on Threads, and resolves the ones it has finished (ideally with a closing Comment).
-7. The UI updates live: changes in the diff, new Comments, and resolved Threads. The tab title shows how many Open Threads are waiting on the developer.
+7. New Comments and resolved Threads appear in the UI live. When files change on disk, a banner offers **Reload**, which brings the diff up to date. The tab title shows how many Open Threads are waiting on the developer.
 8. The developer sees the agent's replies and resolutions live, replies, reopens or resolves Threads, and Submits again.
 9. When satisfied, the developer clicks **Complete Review**. It becomes a read-only **Completed Review**.
 
@@ -80,7 +80,7 @@ Agents identify themselves with a self-reported label (`--as <label>` or `LCR_AG
 ### 7.2 Review lifecycle
 
 - **R1.** A Workspace has zero or one active Review.
-- **R2.** A Review starts when a Reviewer creates the first Thread while no Review is active. Starting a Review pins the **Base** to the current `HEAD`, or to the empty tree in a repo with no commits. The Base stays pinned until the Review is completed.
+- **R2.** A Review starts when a Reviewer creates the first Thread while no Review is active. Starting a Review pins the **Base** to the `HEAD` the Reviewer's diff on screen was computed against, or to the empty tree in a repo with no commits. The Base stays pinned until the Review is completed.
 - **R3.** Only the Reviewer, from the UI, can complete a Review. Completing it with Open Threads asks for confirmation and lists them.
 - **R4.** A Completed Review is kept in the data directory, read-only. The UI shows only the active Review.
 - **R5.** Once a Review is completed, the Author's to-do list is empty until a new Review starts.
@@ -92,7 +92,7 @@ Agents identify themselves with a self-reported label (`--as <label>` or `LCR_AG
 - **D3.** Unified and split layouts, syntax highlighting (bundled, so it works offline), expandable context, and git rename detection.
 - **D4.** Binary files are listed as "changed, not reviewable". Lockfiles and recognised generated files are collapsed by default.
 - **D5.** Detached HEAD, mid-rebase and mid-merge states need no special handling. Conflicted files show their conflict markers as content, with a warning banner.
-- **D6.** The UI updates live as files change on disk, with no manual refresh.
+- **D6.** The diff on screen changes only when the Reviewer asks for it. When files change on disk, the UI shows a banner with a **Reload** button, and clicking it brings the diff and Thread positions up to date. A Thread created while the diff on screen is behind the disk is still anchored to the lines the Reviewer clicked on: it is placed at wherever those lines are now (T4), or flagged Outdated if they're gone (T5).
 
 ### 7.4 Threads and anchoring
 
@@ -187,7 +187,7 @@ Options: `--as <label>` / `LCR_AGENT` (default `agent`) applies to `lcr agent *`
 
 ## 11. Non-functional requirements (targets)
 
-- **Responsiveness:** on-disk changes appear in the UI within about 1 s.
+- **Responsiveness:** the Reload banner appears within about 1 s of a change on disk.
 - **Scale:** stays usable on diffs of thousands of changed lines and hundreds of files (diff rendering is virtualised).
 - **Durability:** no Draft or Comment is lost when the server crashes or restarts.
 - **Agent ergonomics:** every `lcr agent` command returns, or fails with a useful hint, within a few seconds. None blocks.
@@ -215,6 +215,7 @@ Nothing in this section is part of the MVP. It is grouped by milestone.
   - To power this, each Submission records a **snapshot of the working tree** at that moment.
   - **Decision required before v1: snapshot storage.** Per DS2, snapshots can't use refs in `.git/`. The options are storing file contents in lcr's data directory or writing unreferenced git objects. Writing objects arguably breaks DS2, and git may garbage-collect them. (The MVP has no snapshots, so the only DS2 pressure it faces is the Base pin, DS5.)
 - **Re-pinning the Base.** The Reviewer may re-pin the Base of the active Review (for example, after the Author commits). Re-pinning re-anchors every Line Thread (§7.4), flags any that can no longer be located as Outdated rather than dropping them, and is recorded in the Review's history.
+- **Auto-refreshing diff.** On-disk changes appear in the diff without a Reload, as long as that doesn't move code the Reviewer is reading or commenting on.
 - **Approximate anchor matching.** When the exact match in T4 fails, lcr tries an approximate match before flagging the Thread Outdated.
 - **Open in editor links.** Configurable links from files and Threads (for example `vscode://file/…`, or a command built from `$EDITOR`).
 - **History view.** A read-only list of Completed Reviews, which the MVP already keeps (R4).

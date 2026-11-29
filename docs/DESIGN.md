@@ -62,26 +62,24 @@ These apply to every component. A change that breaks one needs an ADR.
 │                               ▼                                                    │   │             │
 │                     ┌───────────────────┐               publish                    │   │             │
 │                     │   ReviewService   │──────────────────────────────────────────┘   │             │
-│                     └─┬───────────┬─────┘                                              │ publish     │
-│                       │           ▼             relocate                               │             │
-│                       │ ┌─────────────────────┐         ┌───────────────────┐          │             │
-│                       │ │ review (pure rules) │◀────────│ RecomputeService  │──────────┘             │
-│                       │ └─────────────────────┘         └───┬───────────────┘                        │
-│                       │                                     │             ▲                          │
-│                       │                                     │             │ hint                     │
-│                       ▼                                     ▼             │                          │
-│               ┌─────────────────────────────────────────────────┐     ┌───┴───────┐                  │
-│               │ storage: Store (SQLite)   ·   io/vcs: Vcs (git) │     │  Watcher  │◀── working tree, │
-│               └─────────────────────────────────────────────────┘     └───────────┘    git dir       │
+│                     └─┬───────────┬─────┘                                              │             │
+│                       │           ▼                                                    │ disk-changed│
+│                       │ ┌─────────────────────┐                                  ┌─────┴─────┐       │
+│                       │ │ review (pure rules) │                                  │  Watcher  │       │
+│                       │ └─────────────────────┘                                  └─────▲─────┘       │
+│                       │                                                                │             │
+│                       ▼                                                       working tree, git dir  │
+│               ┌─────────────────────────────────────────────────┐                                    │
+│               │ storage: Store (SQLite)   ·   io/vcs: Vcs (git) │                                    │
+│               └─────────────────────────────────────────────────┘                                    │
 │                                                                                                      │
 └──────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
 - **Server process (one per Workspace).** Everything inside the box runs in a single Node process, in the foreground (W2). The Watcher is part of this process, not a separate one. The server also serves the UI's static files.
-- **Two flows drive the server:**
-  - **Requests.** `http` passes each request to `ReviewService`. It applies the review rules, commits to the Store, then publishes an invalidation.
-  - **File changes.** The Watcher only hints that something changed. `RecomputeService` then diffs through `Vcs`, relocates anchors with the review rules, writes the new positions to the Store and publishes an invalidation.
-- **Live updates.** The EventBus runs in-process. Both services publish to it only after their transaction commits. `http` subscribes to it and forwards each event to every browser connected to `GET /api/v1/ui/events` (§5.6). Agents don't subscribe. They get fresh state on every request instead (§5.2).
+- **Requests drive all the work.** `http` passes each request to `ReviewService`. It applies the review rules, commits to the Store, then publishes an invalidation. The diff is computed and anchors are relocated only when a request needs them (§5.2), never in the background.
+- **File changes only raise a flag.** The Watcher publishes `disk-changed` and does nothing else. The UI then shows a **Reload** banner. The diff on screen never changes until the Reviewer clicks it (D6).
+- **Live updates.** The EventBus runs in-process. `ReviewService` publishes to it only after its transaction commits. `http` subscribes to it and forwards each event to every browser connected to `GET /api/v1/ui/events` (§5.6). Agents don't subscribe. Their reads relocate anchors first instead (§5.2).
 - **CLI.** `lcr agent *` commands are stateless HTTP clients. Only `server start|stop` and `skill install|print` do local work: process management and copying files.
 - **UI.** A static SPA with no authoritative state. Everything it shows comes from the API.
 
@@ -96,7 +94,7 @@ src/
   server/
     main.ts      composition root: wires the adapters into the services
     http/        Hono app, routes, auth and security middleware, SSE stream
-    services/    ReviewService, RecomputeService, EventBus
+    services/    ReviewService, EventBus
     review/      pure rules, one file per concept: lifecycle.ts, threads.ts,
                  anchors.ts, waiting-on.ts, todo.ts
     io/
@@ -140,10 +138,10 @@ The server is built as ports and adapters, in three layers:
 
 The rules take state and return decisions or new state. They call no ports. There is one file per concept:
 
-- **`lifecycle.ts`: the Review lifecycle (R1–R5).** A Review starts on the first Thread and pins the Base. It completes only on the Reviewer's request, after listing Open Threads for confirmation.
+- **`lifecycle.ts`: the Review lifecycle (R1–R5).** A Review starts on the first Thread and pins the Base the Reviewer's loaded diff was computed against (§5.2). It completes only on the Reviewer's request, after listing Open Threads for confirmation.
 - **`threads.ts`: Threads, Drafts, Submission and status (T1, S1–S4, ST1–ST5).** A new Thread is a Thread plus its first Draft Comment, and agents can't see it until it is Submitted. An explicit reopen counts as a Reviewer reply.
 - **`waiting-on.ts`, `todo.ts`: derived views.** "Waiting on" (ST5), the Author's to-do list (P1) and the U4 count are always **computed, never stored**.
-- **`anchors.ts`: anchor relocation (T3–T5).** Given the current diff and file contents, it returns each Thread's new position. It runs on every recompute (§5.2):
+- **`anchors.ts`: anchor relocation (T3–T5).** Given the current diff and file contents, it returns each Thread's new position. It searches for the snapshot rather than replaying edits, so it doesn't depend on any earlier run and can run whenever a sync needs it (§5.2):
   - **Base-side anchors never move.** The Base is pinned, so its content can't change.
   - **Working-tree-side anchors:**
     1. Follow git's rename for the path.
@@ -158,15 +156,16 @@ The rules take state and return decisions or new state. They call no ports. Ther
 - **`ReviewService`** handles every API operation.
   - **Role enforcement by API surface (§5 of the PRD).** It exposes Reviewer operations and Author operations as separate entry points. The Author's entry points have no create, reopen, Submit or complete operations at all.
   - **Mutations.** Each one loads state from the Store, applies the rules, writes in one transaction (§5.4), then publishes to the EventBus.
-  - **Freshness of agent reads.** Every Author operation first waits on `RecomputeService` for an in-flight or forced recompute, bounded to about 2 s. Agents always see anchors that match what is on disk now, within the P3 and NFR "few seconds" budget.
-- **`RecomputeService`** keeps the diff and anchors in step with the disk.
-  - Each Watcher hint marks the state dirty and schedules a debounced recompute (about 150 ms).
-  - A recompute runs the diff (§5.3), relocates anchors (§5.1), writes `cur_*`/`outdated` in one transaction, then publishes.
-  - Recomputes are single-flight: concurrent triggers share one run.
-  - **Target:** on-disk changes reach the UI in about 1 s (NFR responsiveness).
+  - **Sync.** A sync runs the diff (§5.3), relocates anchors (§5.1) and writes `cur_*`/`outdated` in one transaction. It runs synchronously inside the request that needs it, and syncs run one at a time:
+    - **UI Reload** (`GET ui/diff`) syncs, then returns the diff together with the Thread positions and Outdated flags for that diff.
+    - **Agent reads** (`pending`, `threads/:id`) sync first, so an agent that has just edited code gets anchors that match the disk without anyone clicking Reload.
+    - A sync publishes nothing. The Watcher has already told the UI that the disk changed, and the UI picks up the new positions on its next Reload.
+  - **Creating a Thread from the loaded diff.** The diff in the browser may be behind the disk, so line numbers alone could attach a Thread to the wrong code. The browser therefore sends the T3 snapshot of the lines it showed the Reviewer: the anchored lines and their surrounding context, plus the line range. The server stores that as the anchor and relocates it straight away like any other (T4). If those lines are no longer on disk, the Thread is Outdated (T5). The Reviewer is never blocked or asked to reload first.
+    - **The first Thread pins the Base the loaded diff was computed against** (R2). Each diff response says which Base that was. If that commit no longer exists, creating the Thread fails and the UI asks the Reviewer to reload.
+    - **The browser's snapshot is trusted.** Only the Reviewer can send it (cookie auth), and they're the one who decides where the Thread goes.
 - **`EventBus`** is in-process publish/subscribe.
-  - Events are small invalidations: `diff-changed`, `review-changed`, `thread-changed {id}`, `drafts-changed`.
-  - Services publish only after their transaction commits, so a client that refetches always sees the change.
+  - Events are small invalidations: `disk-changed`, `review-changed`, `thread-changed {id}`, `drafts-changed`.
+  - `ReviewService` publishes only after its transaction commits, so a client that refetches always sees the change. The Watcher publishes `disk-changed` directly (§5.5).
   - `http` is the only subscriber (§5.6).
 
 ### 5.3 Vcs adapter (`src/server/io/vcs`)
@@ -187,7 +186,7 @@ The `Vcs` port is designed with jj's model in mind (PRD §10). The MVP has only 
   | State | Behaviour |
   |---|---|
   | Conflicts | `git ls-files -u -z` drives the D5 banner. Conflict markers show as ordinary content. |
-  | Base missing (DS5) | Each recompute checks `git cat-file -e <base>^{tree}`. If it fails, the diff returns a typed `base-missing` error and the UI shows a banner. Threads, Comments and Submit keep working, and working-tree anchors still relocate. Base-side Threads become Outdated and fall back to their snapshots, so `pending` still works. |
+  | Base missing (DS5) | Each sync checks `git cat-file -e <base>^{tree}`. If it fails, the diff returns a typed `base-missing` error and the UI shows a banner. Threads, Comments and Submit keep working, and working-tree anchors still relocate. Base-side Threads become Outdated and fall back to their snapshots, so `pending` still works. |
   | Detached HEAD, rebase, merge | No special handling (D5). |
   | Linked worktrees | Index path from `--git-path index`. The watcher covers `--git-dir` and `--git-common-dir`. |
   | Submodules | A pointer change is listed as `Subproject a1b2→c3d4`. lcr doesn't descend into the submodule. |
@@ -223,11 +222,14 @@ The `Vcs` port is designed with jj's model in mind (PRD §10). The MVP has only 
 
 ### 5.5 Watcher (`src/server/io/watch`)
 
-The Watcher runs inside the server process. Its only job is to tell `RecomputeService` that something may have changed.
+The Watcher runs inside the server process. Its only job is to tell the UI that the disk may have changed.
 
 - **chokidar v4** watches the Workspace. Its `ignored` predicate is fed from git's list of ignored directories, so we never descend into `node_modules`, `target` and similar. That list is refreshed when a `.gitignore` changes. Raw `fs.watch({recursive})` is ruled out because on Linux it can't skip ignored trees and runs into inotify limits.
 - The git dir and common dir are also watched, read-only, for changes to `HEAD`, the index and refs.
-- **Events are only hints.** The Watcher doesn't report what changed. Any event just triggers a recompute (§5.2), which reads the real state from git. Git stays the source of truth.
+- **Events are only hints.** On any event the Watcher publishes `disk-changed`, at most once every ~250 ms. It doesn't report what changed or check whether the diff actually changed. Git stays the source of truth, and it is only read on a sync (§5.2).
+- **False positives are accepted.** A save that changes nothing, or a change to an ignored path chokidar still sees, shows the Reload banner anyway. Reloading costs one diff.
+- **Target:** the banner appears within about 1 s of a change on disk (NFR responsiveness).
+- The data directory lies outside the Workspace (ADR 0002) and the private index keeps git from touching `.git` (ADR 0006), so a sync doesn't trigger the Watcher.
 
 ### 5.6 HTTP layer (`src/server/http`)
 
@@ -235,7 +237,7 @@ All routes are under `/api/v1/`. There are three separate route trees, each with
 
 | Tree | Auth | Acts as | Shape |
 |---|---|---|---|
-| `ui/*` | Cookie | Reviewer | `GET state` (Review, Thread summaries, waiting-on count), `GET diff`, `GET file?path&side`, `GET tree`; Thread/Draft/Comment CRUD; `POST submit`; `POST threads/:id/{resolve,reopen}`; `POST review/complete`; `GET events` (SSE) |
+| `ui/*` | Cookie | Reviewer | `GET state` (Review, Thread summaries, waiting-on count), `GET diff` (syncs; returns the diff, the Base it was computed against, and Thread positions), `GET file?path&side`, `GET tree`; Thread/Draft/Comment CRUD; `POST submit`; `POST threads/:id/{resolve,reopen}`; `POST review/complete`; `GET events` (SSE) |
 | `agent/*` | Bearer token | Author | `GET pending`, `GET threads/:id`, `POST threads/:id/comments`, `POST threads/:id/resolve` |
 | `health`, `control/*` | Bearer token | — | `GET health` (reports the Workspace), `POST control/shutdown` |
 
@@ -294,7 +296,10 @@ All routes are under `/api/v1/`. There are three separate route trees, each with
   - Keyboard navigation (U5).
 - **Diff and file view.** A custom renderer virtualised with TanStack Virtual. It has unified and split layouts and expandable context, and the same full-file view serves unchanged files, so any line on either side can be commented on (T2).
 - **Highlighting.** Shiki runs in a Web Worker. Grammars and themes are lazy chunks under `dist/ui/`, so nothing is fetched from outside.
-- **Data.** TanStack Query against the `ui/*` routes. One `EventSource` on `ui/events` maps each event to `invalidateQueries`.
+- **Data.** TanStack Query against the `ui/*` routes. One `EventSource` on `ui/events` maps each event to `invalidateQueries`, with one exception:
+  - **`disk-changed` doesn't invalidate.** It sets a "files changed on disk" flag that shows a banner with a **Reload** button. Reload clears the flag before it refetches the diff, so a change that lands during the reload brings the banner back.
+  - **Positions belong to the loaded diff.** Thread positions and Outdated flags come only from the diff response. Comments, status and waiting-on refresh live, but a Thread never moves on screen until Reload. That keeps it lined up with the code being shown.
+  - "Files changed on disk" is deliberately not called Outdated. Outdated is a per-Thread flag (glossary).
 - **Markdown.** react-markdown with raw HTML disabled, sanitised links and no remote images (C8). Fenced code goes through the Shiki worker (T6).
 - **Read-only (U6).** The UI offers no action that writes to the working tree or the repository.
 
@@ -328,7 +333,8 @@ All routes are under `/api/v1/`. There are three separate route trees, each with
   
   Every integration test also asserts that the repo's index and object store are byte-for-byte unchanged (C1).
 - **Security tests** cover the Host and Origin checks, the token handshake, path traversal and symlink escape, and Markdown with raw HTML (C8).
-- **Playwright** covers a handful of end-to-end UI flows: first Thread, then Submit, agent reply live, resolve and Complete Review.
+- **Integration tests also cover sync.** After an agent edits code, `pending` returns positions that match the disk with no Reload. A Thread created from a diff loaded before an edit lands on the moved lines, or is Outdated if they're gone.
+- **Playwright** covers a handful of end-to-end UI flows: first Thread, then Submit, agent reply live, Reload banner after an on-disk edit, resolve and Complete Review.
 
 ## 10. Deferred decisions
 
