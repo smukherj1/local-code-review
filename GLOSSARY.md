@@ -73,7 +73,7 @@ A Thread a participant has concluded; any participant may resolve it and any Rev
 _Avoid_: Closed, completed, addressed, done
 
 **Waiting on**:
-The role that must act next on an Open Thread, derived from its latest submitted Comment: the Author if a Reviewer wrote it, the Reviewer if an Author did.
+The role that must act next on an Open Thread, derived from its latest submitted Comment or explicit reopen: the Author if a Reviewer wrote it or reopened the Thread, the Reviewer if an Author wrote it.
 _Avoid_: Assigned to, owner, blocked on
 
 **To-do list**:

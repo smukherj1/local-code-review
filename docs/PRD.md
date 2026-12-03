@@ -80,7 +80,7 @@ Agents identify themselves with a self-reported label (`--as <label>` or `LCR_AG
 ### 7.2 Review lifecycle
 
 - **R1.** A Workspace has zero or one active Review.
-- **R2.** A Review starts when a Reviewer creates the first Thread while no Review is active. Starting a Review pins the **Base** to the `HEAD` the Reviewer's diff on screen was computed against, or to the empty tree in a repo with no commits. The Base stays pinned until the Review is completed.
+- **R2.** A Review starts when a Reviewer creates the first Thread while no Review is active. Starting a Review pins the **Base** to the `HEAD` the Reviewer's diff on screen was computed against, or to the empty tree in a repo with no commits. The Base stays pinned until the Review is completed. If a Review has never been Submitted and its last remaining Draft Thread is deleted, the Review is discarded and the Base is unpinned.
 - **R3.** Only the Reviewer, from the UI, can complete a Review. Completing it with Open Threads asks for confirmation and lists them.
 - **R4.** A Completed Review is kept in the data directory, read-only. The UI shows only the active Review.
 - **R5.** Once a Review is completed, the Author's to-do list is empty until a new Review starts.
@@ -114,9 +114,9 @@ Agents identify themselves with a self-reported label (`--as <label>` or `LCR_AG
 
 - **ST1.** A Thread is **Open** or **Resolved**.
 - **ST2.** Any participant (Reviewer or Author) may resolve a Thread, with an optional closing Comment. The CLI help and the Agent Skill strongly encourage Authors to include one ("Renamed in `foo.ts:12`").
-- **ST3.** The Reviewer reopens a Thread explicitly or by Submitting a new Comment on it. An explicit reopen counts as a Reviewer reply, so the Thread is then waiting on the Author (ST5).
+- **ST3.** The Reviewer reopens a Thread explicitly (taking effect immediately) or by Submitting a new Comment on it (Drafted per S1). An explicit reopen counts as a Reviewer reply, so the Thread is then waiting on the Author (ST5).
 - **ST4.** The UI shows who resolved each Thread and when.
-- **ST5.** "Waiting on" is derived from the latest *submitted* Comment, not stored. An Open Thread whose latest submitted Comment is from the Reviewer is waiting on the Author. One whose latest submitted Comment is from an Author is waiting on the Reviewer. A Draft reply changes neither "waiting on" nor the U4 count.
+- **ST5.** "Waiting on" is derived from the latest *submitted* Comment or explicit reopen, not stored. An Open Thread whose latest activity is a Reviewer's submitted Comment or explicit reopen is waiting on the Author; one whose latest submitted Comment is from an Author is waiting on the Reviewer. A Draft reply changes neither "waiting on" nor the U4 count.
 
 ### 7.7 UI
 
@@ -132,7 +132,7 @@ Agents identify themselves with a self-reported label (`--as <label>` or `LCR_AG
 The local HTTP/JSON API is the single source of truth for agents. The CLI is a thin wrapper around it ([ADR 0001](./adr/0001-http-api-core-with-cli-and-mcp-adapters.md)). Agents always act as the Author (§5).
 
 - **P1.** **To-do list.** The Author's to-do list is the active Review's Open Threads that are waiting on the Author (ST5). When no Review is active, it is empty.
-- **P2.** **`pending` output.** For each to-do Thread: the Thread id; its anchor (`path:start-end` or `workspace`); the anchored code with surrounding context, or, for an Outdated Thread, an Outdated note and its original snapshot; and the full Comment history. The default output is plain text formatted for an LLM to read, and `--json` gives structured output. When the list is empty it says why: no active Review, nothing Submitted yet, or every Open Thread is waiting on the Reviewer.
+- **P2.** **`pending` output.** For each to-do Thread: the Thread id; its anchor (`path:start-end` or `workspace`); the anchored code with surrounding context, or, for an Outdated Thread, an Outdated note and its original snapshot; and the full Comment history. The default output is plain text formatted for an LLM to read, and `--json` gives structured output. When the list is empty it says why: no active Review, nothing Submitted yet, all Threads are Resolved, or every Open Thread is waiting on the Reviewer.
 - **P3.** **Never blocks.** `pending` prints and exits immediately. There is no way to wait for work; the agent runs `pending` when the human asks it to.
 - **P4.** **Writes.** Agents can post a Comment and resolve, optionally with a closing Comment.
 
