@@ -5,8 +5,8 @@
 | **Status** | Draft 1 |
 | **Date** | 2026-11-28 |
 | **Requirements** | [PRD.md](./PRD.md). Requirement ids (D1, T4, SEC2, …) refer to it. |
-| **Vocabulary** | [GLOSSARY.md](../GLOSSARY.md) |
-| **Decisions** | [adr/](./adr/) |
+| **Vocabulary** | [GLOSSARY.md](../../GLOSSARY.md) |
+| **Decisions** | [adr/](../adr/) |
 
 This document covers the high-level design of the MVP: the technology stack, the components and what each is responsible for, and the constraints they must respect. It sets out shape and rules, not exact schemas or routes, which will settle during implementation.
 
