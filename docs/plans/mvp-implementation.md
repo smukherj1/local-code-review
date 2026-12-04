@@ -2,35 +2,9 @@
 
 Builds the MVP described in [PRD.md](../specs/PRD.md) and [DESIGN.md](../specs/DESIGN.md). Requirement ids (D1, T4, …) and constraint ids (C1–C9) refer to those documents.
 
-The plan starts with build and packaging (M0) and the pure review rules (M1–M2). M3–M8 then build one thin slice through every component: start the server → see the diff → open a Thread → Submit → `lcr agent pending` → the agent replies → the reply appears live. M9–M16 each widen that slice by one feature. M17 brings the spec docs in line with what was built.
+The plan starts with build and packaging (M0) and the pure review rules (M1–M2). M3–M8 then build one thin slice through every component: start the server → see the diff → open a Thread → Submit → `lcr agent pending` → the agent replies → the reply appears live. M9–M16 each widen that slice by one feature. M17 is the manual pre-launch checklist.
 
 Mark each sub-milestone's status line `[x]` when it is done. Delete this file once M17 is done.
-
-## Decisions made while planning
-
-These change the current specs. M17 writes them back into the spec docs.
-
-- **Snapshot tree per sync.** A sync runs `git add -A` into the scratch index, then `git write-tree`, then `git diff -M <base> <snapshot>`. Blobs land in `<data>/objects` (ADR 0005). Every later read of the loaded diff (file text, expanded context, "Load anyway", the tree) names the snapshot id, so it always matches the diff on screen (D6). Anchors relocate against the same tree. `<data>/objects` is deleted when the server starts. No snapshot id is stored in SQLite.
-- **The Reviewer's resolve and reopen are Drafts.** A Thread holds at most one pending status change (`resolve` or `reopen`) from the Reviewer. Only the Reviewer can see it, and it applies on Submit. It is allowed only on a Thread that has been Submitted. At Submit, a change whose target state already holds is skipped, and the original resolver and time are kept (ST4).
-- **The Author can reopen.** `lcr agent resolve` and `lcr agent reopen` take effect immediately.
-- **Waiting on.** An Open Thread waits on the other role from whoever wrote its latest submitted Comment. Resolve and reopen never count. A Reviewer's submitted Comment on a Resolved Thread reopens it (ST3). An Author's Comment on a Resolved Thread leaves it Resolved.
-- **`lcr server start`** always prints the URL with the token to stderr. It gains a `--no-open-browser` flag.
-- **Tests.**
-  - Services are tested against real `node:sqlite` and real git temp repos, with fakes only to inject failures.
-  - HTTP is tested in-process through Hono's `app.request()`. A real socket is used only where the CLI or process management is involved.
-  - UI logic has component tests (Vitest, @testing-library/react, happy-dom).
-  - E2E tests (Playwright and the CLI) cover only the happy path, and run against the packed tarball installed under Node 24.
-- **Tooling.**
-  - Biome for lint and format.
-  - dependency-cruiser enforces the import boundaries in DESIGN §4.
-  - CSS Modules for UI styles. Shiki tokens map to CSS classes.
-  - CI is one GitHub Actions job on Node 24 and `ubuntu-latest`.
-- **Out of scope:** `npm publish` and choosing the npm name. The skill-install paths ship as provisional. Checking them, the PRD §12 acceptance run and a macOS run are a manual checklist in M17.
-
-### Assumptions (flag if wrong)
-
-- An Author's `resolve` on a Thread that is already Resolved, or `reopen` on one that is already Open, succeeds and changes nothing (`changed: false`). If it carries `-m`, the Comment is still posted.
-- Completing a Review keeps any unsubmitted Drafts in the Completed Review as Drafts. The confirmation dialog shows how many there are.
 
 ## Conventions used below
 
@@ -481,39 +455,10 @@ These change the current specs. M17 writes them back into the spec docs.
 - [integration] `lcr skill install` doesn't overwrite an existing `SKILL.md` without the marker, and exits non-zero naming the file. It does overwrite one that has the marker.
 - [integration] `lcr skill install --project` writes both project paths inside the repo.
 
-## M17: Spec updates and the pre-launch checklist
+## M17: Pre-launch checklist
 
 - [ ] Status
 
-**Spec changes**
-- **PRD.md**
-  - §5: the Author can reopen.
-  - S1: Drafts include the Reviewer's pending resolve and reopen.
-  - ST2/ST3: the Reviewer's resolve and reopen apply on Submit, and the Author's take effect immediately. An Author's Comment on a Resolved Thread doesn't reopen it. A stale pending change is skipped at Submit.
-  - ST5: reopen and resolve never count toward waiting-on.
-  - P4: add reopen.
-  - §9: add `lcr agent reopen`, and `lcr server start --no-open-browser` along with printing the URL.
-- **DESIGN.md**
-  - §5.1: the new `threads.ts` and `waiting-on.ts` rules.
-  - §5.2 and §5.3: the snapshot tree per sync (`add -A`, `write-tree`, reads keyed by snapshot, `<data>/objects` wiped at start). File listing comes from the snapshot tree.
-  - §5.4: the `pending_status` column, and `submission_id` null for Author Comments.
-  - §5.6: the final route list, the `X-Lcr-Agent` header and the error codes.
-  - §5.7: `--no-open-browser` and printing the URL.
-  - §6: the CLI changes.
-  - §7: pending status changes in the UI, and CSS Modules.
-  - §9: the test levels (real dependencies, `app.request()`, component tests, tarball e2e), CI on Node 24 and Ubuntu, Biome and dependency-cruiser.
-  - §10: in the MVP, snapshots last only as long as the server process. Keeping them for v1 stays deferred.
-- **GLOSSARY.md**
-  - **Draft**: now also covers a pending status change.
-  - **Waiting on**: the latest submitted Comment decides; reopen doesn't count.
-  - **Resolved**: any participant may reopen it.
-- **ADRs**
-  - Amend 0005 to cover `add -A` and `write-tree`.
-  - Add 0006: "The loaded diff is read from a per-sync snapshot tree."
-  - Add 0007: "The Reviewer's status changes are Drafts. The Author's are immediate."
-- **AGENTS.md**: remove the plan link once this file is deleted.
-
-**Manual pre-launch checklist**
 - [ ] Check each skill path in `AGENT_SKILL_DIRS` against the real Claude Code, Codex, Antigravity and pi, and update the table.
 - [ ] PRD §12 acceptance: each of the four agents, given only the Agent Skill, runs `lcr agent pending` once when asked, then comments and resolves, across two Submissions.
 - [ ] Do a run from `lcr server start` to the first Submission on macOS, and time it from start to first Submission (target: under one minute).

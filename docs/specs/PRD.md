@@ -46,9 +46,9 @@ These are permanent, not deferred:
 | Role | Who | Can |
 |---|---|---|
 | **Reviewer** | The human in the browser | Open Threads, write Drafts, Submit, comment, resolve, reopen, complete the Review |
-| **Author** | Usually a coding agent using the CLI | Read its to-do list, comment, resolve, and change code outside lcr |
+| **Author** | Usually a coding agent using the CLI | Read its to-do list, comment, resolve, reopen, and change code outside lcr |
 
-Role is implied by which API surface is called. The agent API (bearer token, used by the CLI) always acts as the Author. It has no endpoints to create, reopen or Submit Threads, or to complete a Review. The UI API (cookie) always acts as the Reviewer. This keeps the roles apart; it is not a security boundary against a local process, which can read the token file (§8).
+Role is implied by which API surface is called. The agent API (bearer token, used by the CLI) always acts as the Author. It has no endpoints to create or Submit Threads, or to complete a Review, and it has no Drafts. The UI API (cookie) always acts as the Reviewer. This keeps the roles apart; it is not a security boundary against a local process, which can read the token file (§8).
 
 Agents identify themselves with a self-reported label (`--as <label>` or `LCR_AGENT`, default `agent`, for example `claude-code`). The label is shown in the UI but grants nothing. Several agents may work on one Review at once. lcr does no locking or claiming of Threads.
 
@@ -61,7 +61,7 @@ Agents identify themselves with a self-reported label (`--as <label>` or `LCR_AG
 5. The developer clicks **Submit**. Their Drafts become visible to agents as one **Submission**.
 6. The developer asks the agent to address the review. The agent runs `lcr agent pending` once, edits code, comments on Threads, and resolves the ones it has finished (ideally with a closing Comment).
 7. New Comments and resolved Threads appear in the UI live. When files change on disk, a banner offers **Reload**, which brings the diff up to date. The tab title shows how many Open Threads are waiting on the developer.
-8. The developer sees the agent's replies and resolutions live, replies, reopens or resolves Threads, and Submits again.
+8. The developer sees the agent's replies and resolutions live, drafts replies, reopens and resolves, and Submits again.
 9. When satisfied, the developer clicks **Complete Review**. It becomes a read-only **Completed Review**.
 
 ## 7. Functional requirements
@@ -69,8 +69,8 @@ Agents identify themselves with a self-reported label (`--as <label>` or `LCR_AG
 ### 7.1 Workspace and server
 
 - **W1.** A Workspace is the git top-level directory (worktree root) containing the directory where the command was run. Each linked git worktree is its own Workspace.
-- **W2.** One server per Workspace, started with `lcr server start`. It runs in the foreground until `lcr server stop` or Ctrl-C, with no idle shutdown.
-- **W3.** If a server is already running, `lcr server start` opens the browser to it and exits.
+- **W2.** One server per Workspace, started with `lcr server start`. It runs in the foreground until `lcr server stop` or Ctrl-C, with no idle shutdown. `lcr server start` always prints the URL (with its token) and opens the browser to it, unless `--no-open-browser` is given.
+- **W3.** If a server is already running, `lcr server start` prints its URL, opens the browser to it (unless `--no-open-browser` is given) and exits successfully.
 - **W4.** The server listens on a random free port, so several Workspaces can run at once.
 - **W5.** Agent commands (`lcr agent …`) find the server by resolving the Workspace from their current directory and reading the server descriptor (port, token, pid) from that Workspace's data directory.
 - **W6.** Agent commands never start a server. If none is running they fail immediately with a non-zero exit code and the hint `run "lcr server start" in this Workspace`.
@@ -81,7 +81,7 @@ Agents identify themselves with a self-reported label (`--as <label>` or `LCR_AG
 
 - **R1.** A Workspace has zero or one active Review.
 - **R2.** A Review starts when a Reviewer creates the first Thread while no Review is active. Starting a Review pins the **Base** to the `HEAD` the Reviewer's diff on screen was computed against, or to the empty tree in a repo with no commits. The Base stays pinned until the Review is completed. If a Review has never been Submitted and its last remaining Draft Thread is deleted, the Review is discarded and the Base is unpinned.
-- **R3.** Only the Reviewer, from the UI, can complete a Review. Completing it with Open Threads asks for confirmation and lists them.
+- **R3.** Only the Reviewer, from the UI, can complete a Review. Completing it with Open Threads asks for confirmation, listing them and saying how many unsubmitted Drafts there are. Unsubmitted Drafts stay in the Completed Review as Drafts; they are never sent.
 - **R4.** A Completed Review is kept in the data directory, read-only. The UI shows only the active Review.
 - **R5.** Once a Review is completed, the Author's to-do list is empty until a new Review starts.
 
@@ -92,7 +92,7 @@ Agents identify themselves with a self-reported label (`--as <label>` or `LCR_AG
 - **D3.** Unified and split layouts, syntax highlighting (bundled, so it works offline), expandable context, and git rename detection.
 - **D4.** Binary files are listed as "changed, not reviewable". Lockfiles and recognised generated files are collapsed by default.
 - **D5.** Detached HEAD, mid-rebase and mid-merge states need no special handling. Conflicted files show their conflict markers as content, with a warning banner.
-- **D6.** The diff on screen changes only when the Reviewer asks for it. When files change on disk, the UI shows a banner with a **Reload** button, and clicking it brings the diff and Thread positions up to date. A Thread created while the diff on screen is behind the disk is still anchored to the lines the Reviewer clicked on: it is placed at wherever those lines are now (T4), or flagged Outdated if they're gone (T5).
+- **D6.** The diff on screen changes only when the Reviewer asks for it. When files change on disk, the UI shows a banner with a **Reload** button, and clicking it brings the diff and Thread positions up to date. Everything shown for the loaded diff (expanded context, full files, the file tree, a collapsed file loaded on request) comes from the same moment as that diff, so it always matches what is on screen. A Thread created while the diff on screen is behind the disk is still anchored to the lines the Reviewer clicked on: it is placed at wherever those lines are now (T4), or flagged Outdated if they're gone (T5).
 
 ### 7.4 Threads and anchoring
 
@@ -105,7 +105,7 @@ Agents identify themselves with a self-reported label (`--as <label>` or `LCR_AG
 
 ### 7.5 Drafts and Submission
 
-- **S1.** Everything the Reviewer writes (new Threads, replies, and reopening a Thread by replying) is a **Draft** until Submitted. Drafts are visible only to the Reviewer.
+- **S1.** Everything the Reviewer writes or changes (new Threads, replies, and resolving or reopening a Thread) is a **Draft** until Submitted. Drafts are visible only to the Reviewer.
 - **S2.** Drafts are stored on the server and survive page reloads and server restarts. They can be edited or deleted until they are Submitted.
 - **S3.** **Submit** sends all of the Reviewer's Drafts at once as one **Submission**.
 - **S4.** Author Comments are posted immediately and appear in the UI live.
@@ -113,10 +113,12 @@ Agents identify themselves with a self-reported label (`--as <label>` or `LCR_AG
 ### 7.6 Thread status
 
 - **ST1.** A Thread is **Open** or **Resolved**.
-- **ST2.** Any participant (Reviewer or Author) may resolve a Thread, with an optional closing Comment. The CLI help and the Agent Skill strongly encourage Authors to include one ("Renamed in `foo.ts:12`").
-- **ST3.** The Reviewer reopens a Thread explicitly (taking effect immediately) or by Submitting a new Comment on it (Drafted per S1). An explicit reopen counts as a Reviewer reply, so the Thread is then waiting on the Author (ST5).
-- **ST4.** The UI shows who resolved each Thread and when.
-- **ST5.** "Waiting on" is derived from the latest *submitted* Comment or explicit reopen, not stored. An Open Thread whose latest activity is a Reviewer's submitted Comment or explicit reopen is waiting on the Author; one whose latest submitted Comment is from an Author is waiting on the Reviewer. A Draft reply changes neither "waiting on" nor the U4 count.
+- **ST2.** Any participant (Reviewer or Author) may resolve a Thread or reopen a Resolved one, with an optional Comment. The CLI help and the Agent Skill strongly encourage Authors to resolve with a closing Comment ("Renamed in `foo.ts:12`").
+  - **The Reviewer's resolve and reopen are Drafts** (S1) and apply on Submit. A Thread holds at most one pending resolve or reopen, and one can be Drafted only on a Thread that has already been Submitted. If a Thread gets both a reply and a resolve in the same Submission, it ends up Resolved with the reply as its closing Comment.
+  - **The Author's resolve and reopen take effect immediately.** Resolving a Thread that is already Resolved, or reopening one that is already Open, succeeds and changes nothing; any Comment sent with it is still posted.
+- **ST3.** Submitting a Reviewer Comment on a Resolved Thread reopens it. An Author's Comment on a Resolved Thread leaves it Resolved.
+- **ST4.** The UI shows who resolved each Thread and when. If, by the time the Reviewer Submits, a Thread is already in the state their Drafted resolve or reopen asks for (for example, the Author resolved it first), that change is skipped, and the original resolver and time are kept.
+- **ST5.** "Waiting on" is derived from the latest *submitted* Comment, not stored. An Open Thread whose latest submitted Comment is from a Reviewer is waiting on the Author; one whose latest submitted Comment is from an Author is waiting on the Reviewer. Resolving and reopening never count, so a Reviewer who reopens a Thread whose latest Comment is the Author's should add a Comment, or the Thread stays off the Author's to-do list; the UI points this out. A Draft reply changes neither "waiting on" nor the U4 count.
 
 ### 7.7 UI
 
@@ -134,7 +136,7 @@ The local HTTP/JSON API is the single source of truth for agents. The CLI is a t
 - **P1.** **To-do list.** The Author's to-do list is the active Review's Open Threads that are waiting on the Author (ST5). When no Review is active, it is empty.
 - **P2.** **`pending` output.** For each to-do Thread: the Thread id; its anchor (`path:start-end` or `workspace`); the anchored code with surrounding context, or, for an Outdated Thread, an Outdated note and its original snapshot; and the full Comment history. The default output is plain text formatted for an LLM to read, and `--json` gives structured output. When the list is empty it says why: no active Review, nothing Submitted yet, all Threads are Resolved, or every Open Thread is waiting on the Reviewer.
 - **P3.** **Never blocks.** `pending` prints and exits immediately. There is no way to wait for work; the agent runs `pending` when the human asks it to.
-- **P4.** **Writes.** Agents can post a Comment and resolve, optionally with a closing Comment.
+- **P4.** **Writes.** Agents can post a Comment, and resolve or reopen a Thread, optionally with a Comment (ST2).
 
 ### 7.9 Agent onboarding
 
@@ -168,12 +170,13 @@ The local HTTP/JSON API is the single source of truth for agents. The CLI is a t
 | Command | Purpose |
 |---|---|
 | `lcr` | Print help and mention `lcr server start`. Never starts a server |
-| `lcr server start` | Start the server for this Workspace and open the browser, or open the browser to a running one |
+| `lcr server start [--no-open-browser]` | Start the server for this Workspace, print its URL and open the browser, or do the same for a running one |
 | `lcr server stop` | Stop this Workspace's server |
 | `lcr agent pending [--json]` | Print the Author's to-do list and exit; if it is empty, say why |
 | `lcr agent show <thread-id> [--json]` | Print one Thread in full |
 | `lcr agent comment <thread-id> [<markdown> \| -]` | Post a Comment (text from the argument or stdin) |
 | `lcr agent resolve <thread-id> [-m <markdown>]` | Resolve, optionally with a closing Comment |
+| `lcr agent reopen <thread-id> [-m <markdown>]` | Reopen a Resolved Thread, optionally with a Comment |
 | `lcr skill install [--project] [--agent <name>]` | Install the Agent Skill |
 | `lcr skill print` | Print the Agent Skill as Markdown (A1 and A3 are the same content) |
 
@@ -213,7 +216,7 @@ Nothing in this section is part of the MVP. It is grouped by milestone.
   - The view lists the Comments posted since that Submission and a **Newly resolved** section of Threads resolved since then, each with who resolved it and its closing Comment.
   - Each file has a **Viewed** checkmark, which clears automatically when that file's content changes after it was marked.
   - To power this, each Submission records a **snapshot of the working tree** at that moment.
-  - **Decision required before v1: snapshot storage.** Per DS2, snapshots can't use refs in `.git/`. The options are storing file contents in lcr's data directory or writing unreferenced git objects. Writing objects arguably breaks DS2, and git may garbage-collect them. (The MVP has no snapshots, so the only DS2 pressure it faces is the Base pin, DS5.)
+  - **Decision required before v1: snapshot storage.** Per DS2, snapshots can't use refs in `.git/`. The options are storing file contents in lcr's data directory or writing unreferenced git objects. Writing objects into `.git/` breaks DS2, and git may garbage-collect them. The MVP already writes a snapshot tree of the working tree on every diff into lcr's own object directory ([ADR 0006](../adr/0006-loaded-diff-is-read-from-a-per-sync-snapshot-tree.md)), but wipes it on every server start, so keeping snapshots across restarts is still open.
 - **Re-pinning the Base.** The Reviewer may re-pin the Base of the active Review (for example, after the Author commits). Re-pinning re-anchors every Line Thread (§7.4), flags any that can no longer be located as Outdated rather than dropping them, and is recorded in the Review's history.
 - **Auto-refreshing diff.** On-disk changes appear in the diff without a Reload, as long as that doesn't move code the Reviewer is reading or commenting on.
 - **Approximate anchor matching.** When the exact match in T4 fails, lcr tries an approximate match before flagging the Thread Outdated.

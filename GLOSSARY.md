@@ -55,7 +55,7 @@ A single message in a Thread, authored by a human or an agent.
 _Avoid_: Reply (as a distinct type), note, message
 
 **Draft**:
-A Comment a Reviewer has written but not yet sent; no other participant can see it.
+A Comment a Reviewer has written, or a resolve or reopen they have chosen, that is not yet sent; no other participant can see it.
 _Avoid_: Pending comment, unsent comment
 
 **Submission**:
@@ -69,11 +69,11 @@ A Thread whose conversation is still in progress.
 _Avoid_: Active, unresolved (as a status name), pending
 
 **Resolved**:
-A Thread a participant has concluded; any participant may resolve it and any Reviewer may reopen it.
+A Thread a participant has concluded; any participant may resolve it and any participant may reopen it.
 _Avoid_: Closed, completed, addressed, done
 
 **Waiting on**:
-The role that must act next on an Open Thread, derived from its latest submitted Comment or explicit reopen: the Author if a Reviewer wrote it or reopened the Thread, the Reviewer if an Author wrote it.
+The role that must act next on an Open Thread, derived from its latest submitted Comment: the Author if a Reviewer wrote it, the Reviewer if an Author wrote it. Resolving and reopening never count.
 _Avoid_: Assigned to, owner, blocked on
 
 **To-do list**:
