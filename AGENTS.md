@@ -19,3 +19,7 @@ Documents describing work in progress. Always mark these as done after executing
 of a plan or remove them after fully executing the plan:
 
 - [mvp-implementation.md](docs/plans/mvp-implementation.md)
+
+## Verification
+
+Before finishing any task that modifies code, tests, build/tooling config, or dependencies, run `npm run verify` and ensure all checks pass.

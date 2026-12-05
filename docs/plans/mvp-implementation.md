@@ -16,7 +16,7 @@ Mark each sub-milestone's status line `[x]` when it is done. Delete this file on
 
 ## M0: Scaffold, build, packaging and CI
 
-- [ ] Status
+- [x] Status
 
 **APIs**
 - `package.json`:
