@@ -116,4 +116,13 @@ export interface Vcs {
 	 * @throws {VcsError} If listing the snapshot tree fails.
 	 */
 	listFiles(snapshot: Sha): Promise<string[]>;
+
+	/**
+	 * Lists workspace-relative paths of git-ignored directories (without trailing slashes)
+	 * so the file watcher can skip descending into them (DESIGN §5.5).
+	 *
+	 * @returns Workspace-relative ignored directory paths (for example `["node_modules", "build"]`).
+	 * @throws {VcsError} If invoking `git ls-files` fails unexpectedly.
+	 */
+	ignoredDirs(): Promise<string[]>;
 }

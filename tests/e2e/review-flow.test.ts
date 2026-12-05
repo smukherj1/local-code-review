@@ -128,4 +128,107 @@ describe("end-to-end review flow with Playwright [e2e]", () => {
 			await context.close();
 		}
 	});
+
+	it("shows the Reload banner on disk edit and relocates moved Threads after clicking Reload", async () => {
+		// Setup: a separate temp repo with a modified file and a running server from the packed tarball.
+		// Action:
+		//   1. Open tokenised URL, create and submit a Line Thread on work line 2.
+		//   2. Edit the file on disk by inserting 2 lines above line 2.
+		//   3. Wait for the Reload banner to appear, then click Reload inside the banner.
+		// Expect: the banner appears promptly (~1 s), disappears after Reload, the newly inserted
+		//   line is rendered in the diff, and Thread #1 is shown at its relocated position (Line 4).
+		const watchRepo = await makeRepo({
+			commits: [
+				{
+					message: "initial commit",
+					files: {
+						"src/calc.ts":
+							"export function add(a: number, b: number) {\n  return a + b;\n}\n",
+					},
+				},
+			],
+		});
+		const watchXdg = await mkdtemp(path.join(tmpdir(), "lcr-e2e-watch-xdg-"));
+		const env = { ...process.env, XDG_DATA_HOME: watchXdg };
+		let watchServer: ServerProcess | undefined;
+
+		try {
+			await writeFile(
+				path.join(watchRepo.dir, "src/calc.ts"),
+				"export function add(a: number, b: number) {\n  const total = a + b;\n  return total;\n}\n",
+			);
+
+			watchServer = await startServerProcess(installed.binPath, {
+				cwd: watchRepo.dir,
+				env,
+			});
+
+			const context = await browser.newContext();
+			const page = await context.newPage();
+
+			try {
+				await page.goto(watchServer.url);
+				await page.waitForSelector('[data-testid="new-line-no"]');
+				expect(await page.getByTestId("reload-banner").count()).toBe(0);
+
+				// 1. Create and submit a Line Thread on work line 2 (`const total = a + b;`).
+				await page
+					.getByRole("button", { name: "Comment on work line 2" })
+					.click();
+				await page.getByLabel("Comment body").fill("Check overflow here.");
+				await page.getByRole("button", { name: "Add Draft" }).click();
+				await page.getByText("Check overflow here.").waitFor();
+				await page.getByRole("button", { name: "Submit" }).click();
+				await expect
+					.poll(() => page.getByTestId("draft-count").textContent())
+					.toBe("0 drafts");
+
+				const threadCard = page.getByTestId("thread-card-1");
+				expect(await threadCard.textContent()).toContain("work L2");
+
+				// 2. Edit the file on disk, shifting line 2 down to line 4.
+				await writeFile(
+					path.join(watchRepo.dir, "src/calc.ts"),
+					[
+						"export function add(a: number, b: number) {",
+						"  // added after open",
+						"  // second inserted line",
+						"  const total = a + b;",
+						"  return total;",
+						"}",
+						"",
+					].join("\n"),
+				);
+
+				// 3. Reload banner appears within ~1 s (allow 2 s ceiling for CI jitter).
+				const banner = page.getByTestId("reload-banner");
+				await banner.waitFor({ timeout: 2_000 });
+				expect(await banner.textContent()).toContain("Files changed on disk.");
+
+				// 4. Clicking Reload hides the banner, shows the new line, and moves Thread #1 to Line 4.
+				await banner.getByRole("button", { name: "Reload" }).click();
+				await expect
+					.poll(() => page.getByTestId("reload-banner").count())
+					.toBe(0);
+				await page.getByText("// added after open").waitFor({ timeout: 5_000 });
+				await expect
+					.poll(() => page.getByTestId("thread-card-1").textContent(), {
+						timeout: 5_000,
+					})
+					.toContain("work L4");
+			} finally {
+				await context.close();
+			}
+		} finally {
+			if (watchServer !== undefined) {
+				await runCliProcess(installed.binPath, ["server", "stop"], {
+					cwd: watchRepo.dir,
+					env,
+				}).catch(() => undefined);
+				await watchServer.exited.catch(() => undefined);
+			}
+			await watchRepo.cleanup();
+			await rm(watchXdg, { recursive: true, force: true });
+		}
+	});
 });

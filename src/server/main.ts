@@ -21,6 +21,7 @@ import {
 	type Workspace,
 	workspaceDataDir,
 } from "./io/vcs/index.js";
+import { startWatcher, type WatcherHandle } from "./io/watch/index.js";
 import {
 	acquireStartLock,
 	ensureDataDir,
@@ -229,8 +230,26 @@ async function launch(
 
 	const bus = createEventBus();
 	const review = createReviewService({ store, vcs, bus });
+	let watcher: WatcherHandle;
+	try {
+		watcher = await startWatcher({
+			root: workspace.path,
+			gitDirs: [workspace.gitDir, workspace.commonDir],
+			getIgnoredDirs: () => vcs.ignoredDirs(),
+			onChange: () => bus.publish({ type: "disk-changed" }),
+		});
+	} catch (error) {
+		bus.close();
+		server.close();
+		server.closeAllConnections();
+		store.close();
+		throw new Error(`Failed to start watcher for "${workspacePath}".`, {
+			cause: error,
+		});
+	}
 
 	const lifecycle = createLifecycle(server, async () => {
+		await watcher.close();
 		bus.close();
 		await removeDescriptor(dataDir, token);
 		await recordStop(dataDir, workspacePath, Date.now());
@@ -268,6 +287,7 @@ async function launch(
 		});
 		await recordStart(dataDir, workspacePath, startedAt);
 	} catch (error) {
+		await watcher.close().catch(() => undefined);
 		bus.close();
 		server.close();
 		server.closeAllConnections();

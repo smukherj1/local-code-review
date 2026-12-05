@@ -16,6 +16,7 @@ import {
 } from "./api/index.js";
 import { DiffView, type DisplayLineThread } from "./components/DiffView.js";
 import { FileSidebar } from "./components/FileSidebar.js";
+import { ReloadBanner } from "./components/ReloadBanner.js";
 import { SubmitBar } from "./components/SubmitBar.js";
 import { WorkspaceThreads } from "./components/WorkspaceThreads.js";
 import { useUiEvents } from "./events/index.js";
@@ -28,7 +29,10 @@ import { useUiEvents } from "./events/index.js";
  * file in `<DiffView>` with inline Threads and Draft composition.
  */
 export function App() {
-	useUiEvents();
+	const [diskChanged, setDiskChanged] = useState(false);
+	useUiEvents({
+		onDiskChanged: () => setDiskChanged(true),
+	});
 
 	const diffQuery = useDiff();
 	const reviewStateQuery = useReviewState();
@@ -118,6 +122,13 @@ export function App() {
 		await submitMutation.mutateAsync();
 	};
 
+	const handleReload = (): void => {
+		// Clear the banner flag before starting the refetch so any disk-changed event
+		// arriving while the reload is in flight brings the banner back (DESIGN §7).
+		setDiskChanged(false);
+		void diffQuery.refetch();
+	};
+
 	return (
 		<div className={styles.shell}>
 			<header className={styles.topbar}>
@@ -132,12 +143,18 @@ export function App() {
 						type="button"
 						className={styles.reloadButton}
 						disabled={diffQuery.isFetching}
-						onClick={() => void diffQuery.refetch()}
+						onClick={handleReload}
 					>
 						{diffQuery.isFetching ? "Reloading…" : "Reload"}
 					</button>
 				</div>
 			</header>
+
+			<ReloadBanner
+				visible={diskChanged}
+				isReloading={diffQuery.isFetching}
+				onReload={handleReload}
+			/>
 
 			<div className={styles.body}>
 				<FileSidebar

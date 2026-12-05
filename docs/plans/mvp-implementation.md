@@ -327,7 +327,7 @@ Mark each sub-milestone's status line `[x]` when it is done. Delete this file on
 
 ## M11: Watcher and the Reload banner
 
-- [ ] Status
+- [x] Status
 
 **APIs**
 - `src/server/io/watch`:

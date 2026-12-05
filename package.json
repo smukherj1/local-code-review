@@ -33,6 +33,7 @@
 		"@types/react": "^19.0.0",
 		"@types/react-dom": "^19.0.0",
 		"@vitejs/plugin-react": "^4.4.0",
+		"chokidar": "^4",
 		"commander": "^13.1.0",
 		"dependency-cruiser": "^16.10.0",
 		"happy-dom": "^21.0.4",

@@ -1,4 +1,4 @@
-import { chmod, copyFile, mkdir, rm } from "node:fs/promises";
+import { chmod, copyFile, mkdir, rm, stat, utimes } from "node:fs/promises";
 import path from "node:path";
 import type { FileContent, Sha } from "../../../shared/index.js";
 import { parseGitDiff } from "./diff-parser.js";
@@ -83,6 +83,7 @@ export async function createGitVcs(
 		readFile: (treeish, filePath) =>
 			readBlobFromTree(workspace, gitEnv, treeish, filePath),
 		listFiles: (snapshot) => listTreeFiles(workspace, gitEnv, snapshot),
+		ignoredDirs: () => listIgnoredDirs(workspace, gitEnv),
 	};
 }
 
@@ -308,7 +309,11 @@ async function resetScratchIndex(
 	}
 
 	try {
+		const realStat = await stat(realIndexPath);
 		await copyFile(realIndexPath, scratchIndexPath);
+		// Preserve the real index's mtime so git's racy-git check still triggers for
+		// same-size edits made within the same filesystem timestamp tick as the commit.
+		await utimes(scratchIndexPath, realStat.atime, realStat.mtime);
 	} catch (error) {
 		if (isEnoentError(error)) {
 			// An unborn repo with no staged files has no real index file yet; git starts empty.
@@ -403,6 +408,51 @@ async function listTreeFiles(
 	return withoutTrailingNull.length === 0
 		? []
 		: withoutTrailingNull.split("\0");
+}
+
+/**
+ * Lists workspace-relative git-ignored directories without descending into them (DESIGN §5.5).
+ * Reads the real index path with `GIT_OPTIONAL_LOCKS=0` so it never races with `sync()`'s
+ * scratch index and never mutates the repository (C1).
+ */
+async function listIgnoredDirs(
+	workspace: Workspace,
+	gitEnv: NodeJS.ProcessEnv,
+): Promise<string[]> {
+	const result = await runGit(
+		[
+			"ls-files",
+			"--others",
+			"--ignored",
+			"--exclude-standard",
+			"--directory",
+			"-z",
+		],
+		{
+			cwd: workspace.path,
+			env: { ...gitEnv, GIT_INDEX_FILE: workspace.indexPath },
+		},
+	);
+	if (result.exitCode !== 0) {
+		const stderr = result.stderr.toString("utf8").trim();
+		throw new VcsError(
+			"git-failed",
+			`git ls-files --ignored failed in "${workspace.path}" (exit ${result.exitCode})${stderr ? `: ${stderr}` : ""}.`,
+		);
+	}
+
+	if (result.stdout.length === 0) {
+		return [];
+	}
+
+	const decoded = result.stdout.toString("utf8");
+	const dirs: string[] = [];
+	for (const entry of decoded.split("\0")) {
+		if (entry.endsWith("/")) {
+			dirs.push(entry.slice(0, -1));
+		}
+	}
+	return dirs;
 }
 
 /**
