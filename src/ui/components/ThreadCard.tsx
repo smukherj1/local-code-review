@@ -9,6 +9,11 @@ export type ThreadCardProps = {
 	readonly thread: ThreadDto;
 	/** Optional display range override (e.g. original range until next Reload). */
 	readonly rangeLabel?: string;
+	/**
+	 * Optional Outdated override from the loaded diff's `positions` map (DESIGN §7).
+	 * Defaults to `thread.outdated` for Line Threads when omitted.
+	 */
+	readonly outdated?: boolean;
 	/** Adds a new Reviewer Draft reply Comment to this Thread. */
 	readonly onReply: (threadId: number, body: string) => void | Promise<void>;
 	/** Saves an edited body for an existing Reviewer Draft Comment. */
@@ -23,13 +28,15 @@ export type ThreadCardProps = {
 };
 
 /**
- * Displays a single Thread with its Comments, Draft edit/delete controls, and a reply composer.
+ * Displays a single Thread with its Comments, Outdated badge and original snapshot when
+ * Outdated (T5), Draft edit/delete controls, and a reply composer.
  *
  * @param props - Thread data and mutation callbacks for reply, edit, and delete.
  */
 export function ThreadCard({
 	thread,
 	rangeLabel,
+	outdated,
 	onReply,
 	onEditComment,
 	onDeleteComment,
@@ -38,6 +45,8 @@ export function ThreadCard({
 	const [replyBody, setReplyBody] = useState("");
 	const [editingId, setEditingId] = useState<string | null>(null);
 	const [editBody, setEditBody] = useState("");
+
+	const isOutdated = outdated ?? (thread.kind === "line" && thread.outdated);
 
 	const startEditing = (comment: CommentDto): void => {
 		setEditingId(comment.id);
@@ -86,6 +95,11 @@ export function ThreadCard({
 				{rangeLabel !== undefined && (
 					<span className={styles.rangeLabel}>{rangeLabel}</span>
 				)}
+				{isOutdated && (
+					<span className={styles.outdatedBadge} data-testid="outdated-badge">
+						Outdated
+					</span>
+				)}
 				<span className={styles.statusBadge}>{thread.status}</span>
 				{thread.waitingOn !== null && (
 					<span className={styles.waitingBadge}>
@@ -93,6 +107,15 @@ export function ThreadCard({
 					</span>
 				)}
 			</header>
+
+			{isOutdated && thread.kind === "line" && thread.snapshot.length > 0 && (
+				<div className={styles.snapshotBox} data-testid="outdated-snapshot">
+					<div className={styles.snapshotLabel}>Original snapshot</div>
+					<pre className={styles.snapshotCode}>
+						<code>{thread.snapshot.join("\n")}</code>
+					</pre>
+				</div>
+			)}
 
 			<div className={styles.comments}>
 				{thread.comments.map((comment) => {

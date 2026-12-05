@@ -30,7 +30,8 @@
 
 .statusBadge,
 .waitingBadge,
-.draftBadge {
+.draftBadge,
+.outdatedBadge {
 	padding: 1px 6px;
 	border-radius: 999px;
 	font-size: 11px;
@@ -52,6 +53,38 @@
 .draftBadge {
 	border: 1px solid var(--lcr-accent);
 	color: var(--lcr-accent);
+}
+
+.outdatedBadge {
+	border: 1px solid var(--lcr-del-fg);
+	background: var(--lcr-del-bg);
+	color: var(--lcr-del-fg);
+}
+
+.snapshotBox {
+	padding: 8px 12px;
+	background: var(--lcr-bg-subtle);
+	border-bottom: 1px solid var(--lcr-border);
+}
+
+.snapshotLabel {
+	margin-bottom: 4px;
+	font-size: 11px;
+	font-weight: 600;
+	color: var(--lcr-fg-muted);
+	text-transform: uppercase;
+}
+
+.snapshotCode {
+	margin: 0;
+	padding: 6px 8px;
+	border: 1px solid var(--lcr-border);
+	border-radius: 4px;
+	background: var(--lcr-bg);
+	font-family: var(--lcr-font-mono);
+	font-size: 12px;
+	line-height: 1.45;
+	overflow-x: auto;
 }
 
 .comments {

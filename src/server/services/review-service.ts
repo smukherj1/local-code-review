@@ -1,5 +1,6 @@
 import {
 	ANCHOR_CONTEXT_LINES,
+	type Anchor,
 	type AuthorPendingResponse,
 	type AuthorStatusResponse,
 	type AuthorThread,
@@ -16,7 +17,7 @@ import {
 	type ThreadDto,
 	type ThreadPosition,
 } from "../../shared/index.js";
-import type { Vcs } from "../io/vcs/index.js";
+import type { DiffSnapshot, Vcs } from "../io/vcs/index.js";
 import {
 	authorTodo,
 	DraftDeletionError,
@@ -25,6 +26,7 @@ import {
 	planSubmission,
 	type ReviewState,
 	type ReviewThread,
+	relocateAnchors,
 	reviewerWaitingCount,
 	type SubmissionPlan,
 	waitingOn,
@@ -234,13 +236,24 @@ export function createReviewService(
 	const now = options.now ?? Date.now;
 	const newId = options.newId ?? ulid;
 	const runSyncExclusive = createAsyncMutex();
+	const loadedDiffCache: LoadedDiffCache = { current: null };
 
 	const reviewer: ReviewerService = {
 		getState: () => loadReviewerState(store),
-		getDiff: () => runSyncExclusive(() => computeDiff(store, vcs)),
+		getDiff: () =>
+			runSyncExclusive(() => computeDiff(store, vcs, loadedDiffCache)),
 		readFile: (query) => readSnapshotFile(store, vcs, query),
 		createThread: (input) =>
-			createThreadWithReview(store, vcs, bus, now, newId, input),
+			createThreadWithReview(
+				store,
+				vcs,
+				bus,
+				runSyncExclusive,
+				loadedDiffCache,
+				now,
+				newId,
+				input,
+			),
 		addComment: (threadId, body) =>
 			addDraftComment(store, bus, now, newId, threadId, body),
 		editComment: (commentId, body) =>
@@ -311,33 +324,195 @@ function loadReviewerState(store: StoreRead): ReviewerStateResponse {
 }
 
 /**
- * Computes a snapshot diff against the active Review's pinned Base (or `HEAD`) and attaches
- * each Line Thread's current position.
+ * Mutable cache holding the last loaded `GET ui/diff` rename/base-path map scoped to its Base SHA.
  */
-async function computeDiff(store: Store, vcs: Vcs): Promise<DiffResponse> {
-	const review = store.getActiveReview();
-	const base = review !== null ? review.baseSha : await vcs.currentBase();
-	const diff = await vcs.sync(base);
+type LoadedDiffCache = {
+	current: {
+		readonly base: string;
+		readonly basePaths: ReadonlyMap<string, string | null>;
+	} | null;
+};
 
-	const positions: Record<string, ThreadPosition> = {};
-	if (review !== null) {
-		for (const thread of store.listThreads(review.id)) {
-			if (thread.kind === "line") {
-				positions[String(thread.id)] = {
-					path: thread.curPath,
-					start: thread.curStart,
-					end: thread.curEnd,
-					outdated: thread.outdated,
-				};
-			}
-		}
-	}
+/**
+ * Result of a serialized VCS sync + transactional anchor relocation pass.
+ */
+type SyncResult = {
+	readonly diff: DiffSnapshot;
+	readonly review: ReviewRecord | null;
+	readonly positions: Record<string, ThreadPosition>;
+	readonly snapshotFiles: ReadonlyMap<string, string | null>;
+};
+
+/**
+ * Computes a snapshot diff against the active Review's pinned Base (or `HEAD`), relocates
+ * all Line Thread anchors in one Store transaction, and returns the diff with relocated positions.
+ */
+async function computeDiff(
+	store: Store,
+	vcs: Vcs,
+	loadedDiffCache: LoadedDiffCache,
+): Promise<DiffResponse> {
+	const { diff, positions } = await syncAndRelocate(store, vcs);
+	loadedDiffCache.current = {
+		base: diff.base,
+		basePaths: buildLoadedBasePathMap(diff),
+	};
 
 	return {
 		base: diff.base,
 		snapshot: diff.snapshot,
 		files: diff.files,
 		positions,
+	};
+}
+
+/**
+ * Runs `vcs.sync(base)`, loads candidate working-tree blobs from the frozen snapshot tree,
+ * relocates all Line Threads of the active Review via `relocateAnchors`, and writes their
+ * updated `cur_*` and `outdated` fields in a single Store transaction (T4, T5, D6).
+ *
+ * Publishes nothing to the EventBus (DESIGN §5.2).
+ */
+async function syncAndRelocate(store: Store, vcs: Vcs): Promise<SyncResult> {
+	const review = store.getActiveReview();
+	const base = review !== null ? review.baseSha : await vcs.currentBase();
+	const diff = await vcs.sync(base);
+
+	if (review === null) {
+		return { diff, review: null, positions: {}, snapshotFiles: new Map() };
+	}
+
+	const initialLineThreads = store.listThreads(review.id).filter(isLineThread);
+	if (initialLineThreads.length === 0) {
+		return { diff, review, positions: {}, snapshotFiles: new Map() };
+	}
+
+	const candidatePaths = collectRelocationCandidatePaths(
+		initialLineThreads,
+		diff.renames,
+	);
+	const snapshotFiles = await readSnapshotCandidateFiles(
+		vcs,
+		diff.snapshot,
+		candidatePaths,
+	);
+
+	const positions = store.transaction((tx) => {
+		const active = tx.getActiveReview();
+		if (active === null || active.id !== review.id) {
+			return {};
+		}
+		const lineThreads = tx.listThreads(review.id).filter(isLineThread);
+		if (lineThreads.length === 0) {
+			return {};
+		}
+		const relocations = relocateAnchors(lineThreads.map(toAnchor), {
+			renames: diff.renames,
+			files: snapshotFiles,
+			baseAvailable: true,
+		});
+		tx.setPositions(relocations);
+
+		const map: Record<string, ThreadPosition> = {};
+		for (const rel of relocations) {
+			map[String(rel.threadId)] = {
+				path: rel.curPath,
+				start: rel.curStart,
+				end: rel.curEnd,
+				outdated: rel.outdated,
+			};
+		}
+		return map;
+	});
+
+	return { diff, review, positions, snapshotFiles };
+}
+
+/**
+ * Builds a map from each changed file's current diff path to its path in Base
+ * (`null` for newly added files, `oldPath` for renames, `path` otherwise).
+ */
+function buildLoadedBasePathMap(
+	diff: DiffSnapshot,
+): Map<string, string | null> {
+	const map = new Map<string, string | null>();
+	for (const file of diff.files) {
+		if (file.status === "added") {
+			map.set(file.path, null);
+		} else if (file.status === "renamed") {
+			map.set(file.path, file.oldPath ?? file.path);
+		} else {
+			map.set(file.path, file.path);
+		}
+	}
+	return map;
+}
+
+/**
+ * Collects every unique working-tree path that `relocateAnchors` may inspect for `lineThreads`.
+ */
+function collectRelocationCandidatePaths(
+	lineThreads: readonly LineThreadRecord[],
+	renames: ReadonlyMap<string, string>,
+): Set<string> {
+	const paths = new Set<string>();
+	for (const thread of lineThreads) {
+		if (thread.side !== "work") {
+			continue;
+		}
+		paths.add(thread.path);
+		paths.add(thread.curPath);
+		if (thread.basePath !== null) {
+			paths.add(thread.basePath);
+			const renamed = renames.get(thread.basePath);
+			if (renamed !== undefined) {
+				paths.add(renamed);
+			}
+		}
+	}
+	return paths;
+}
+
+/**
+ * Reads each candidate path from the frozen `snapshot` tree, mapping binary or missing paths to `null`.
+ */
+async function readSnapshotCandidateFiles(
+	vcs: Vcs,
+	snapshot: string,
+	candidatePaths: ReadonlySet<string>,
+): Promise<Map<string, string | null>> {
+	const files = new Map<string, string | null>();
+	for (const filePath of candidatePaths) {
+		const content = await vcs.readFile(snapshot, filePath);
+		files.set(filePath, content.kind === "text" ? content.text : null);
+	}
+	return files;
+}
+
+/**
+ * Type guard narrowing a `ThreadRecord` to a `LineThreadRecord`.
+ */
+function isLineThread(thread: ThreadRecord): thread is LineThreadRecord {
+	return thread.kind === "line";
+}
+
+/**
+ * Projects a stored `LineThreadRecord` into the pure `Anchor` input for `relocateAnchors`.
+ */
+function toAnchor(thread: LineThreadRecord): Anchor {
+	return {
+		threadId: thread.id,
+		side: thread.side,
+		path: thread.path,
+		basePath: thread.basePath,
+		start: thread.start,
+		end: thread.end,
+		snapshot: thread.snapshot,
+		contextBefore: thread.contextBefore,
+		contextAfter: thread.contextAfter,
+		curPath: thread.curPath,
+		curStart: thread.curStart,
+		curEnd: thread.curEnd,
 	};
 }
 
@@ -359,12 +534,15 @@ async function readSnapshotFile(
 
 /**
  * Verifies Base (if starting a Review), creates the Review/Thread/opening Draft in one
- * transaction, and publishes invalidations after commit.
+ * transaction, immediately syncs and relocates anchors for Line Threads (T4, T5, D6),
+ * and publishes invalidations after commit.
  */
 async function createThreadWithReview(
 	store: Store,
 	vcs: Vcs,
 	bus: EventBus,
+	runSyncExclusive: <T>(fn: () => Promise<T>) => Promise<T>,
+	loadedDiffCache: LoadedDiffCache,
 	now: () => number,
 	newId: () => string,
 	input: CreateThreadRequest,
@@ -372,18 +550,62 @@ async function createThreadWithReview(
 	const existingReview = store.getActiveReview();
 	const baseToPin =
 		existingReview === null ? await resolveBaseForNewReview(vcs, input) : null;
+	const effectiveBase = existingReview?.baseSha ?? baseToPin;
+
+	const resolvedBasePath =
+		input.kind === "line" && effectiveBase !== null
+			? await resolveBasePathForNewThread(
+					vcs,
+					effectiveBase,
+					input,
+					loadedDiffCache,
+				)
+			: null;
 
 	const { thread, reviewStarted } = store.transaction((tx) =>
-		insertThreadInTx(tx, now(), newId, input, baseToPin),
+		insertThreadInTx(tx, now(), newId, input, baseToPin, resolvedBasePath),
 	);
+
+	let resultThread = thread;
+	if (input.kind === "line") {
+		await runSyncExclusive(() => syncAndRelocate(store, vcs));
+		const relocated = store.getThread(thread.id);
+		if (relocated !== null) {
+			resultThread = toThreadDto(relocated, thread.comments);
+		}
+	}
 
 	if (reviewStarted) {
 		bus.publish({ type: "review-changed" });
 	}
-	bus.publish({ type: "thread-changed", id: thread.id });
+	bus.publish({ type: "thread-changed", id: resultThread.id });
 	bus.publish({ type: "drafts-changed" });
 
-	return thread;
+	return resultThread;
+}
+
+/**
+ * Resolves `basePath` for a newly created Line Thread: uses the client-supplied value when
+ * present, otherwise checks the last loaded diff's rename map, falling back to checking Base.
+ */
+async function resolveBasePathForNewThread(
+	vcs: Vcs,
+	baseSha: string,
+	input: Extract<CreateThreadRequest, { kind: "line" }>,
+	loadedDiffCache: LoadedDiffCache,
+): Promise<string | null> {
+	if (input.basePath !== undefined) {
+		return input.basePath;
+	}
+	if (
+		loadedDiffCache.current !== null &&
+		loadedDiffCache.current.base === baseSha &&
+		loadedDiffCache.current.basePaths.has(input.path)
+	) {
+		return loadedDiffCache.current.basePaths.get(input.path) ?? null;
+	}
+	const baseContent = await vcs.readFile(baseSha, input.path);
+	return baseContent.kind === "missing" ? null : input.path;
 }
 
 /**
@@ -416,6 +638,7 @@ function insertThreadInTx(
 	newId: () => string,
 	input: CreateThreadRequest,
 	baseToPin: string | null,
+	resolvedBasePath: string | null,
 ): { readonly thread: ThreadDto; readonly reviewStarted: boolean } {
 	let review = tx.getActiveReview();
 	let reviewStarted = false;
@@ -448,14 +671,13 @@ function insertThreadInTx(
 					reviewId: review.id,
 					kind: "line",
 					path: input.path,
-					basePath: input.basePath ?? null,
+					basePath: resolvedBasePath,
 					side: input.side,
 					start: input.start,
 					end: input.end,
 					snapshot: input.snapshot,
 					contextBefore: input.contextBefore,
 					contextAfter: input.contextAfter,
-					// Until M10, a new Thread's cur_* copies its original anchor.
 					curPath: input.path,
 					curStart: input.start,
 					curEnd: input.end,
@@ -751,7 +973,7 @@ function collectAffectedThreadIds(
 }
 
 /**
- * Syncs and computes the Author's to-do list with code excerpts and submitted Comments (P1, P2).
+ * Syncs, relocates anchors, and computes the Author's to-do list with code excerpts and submitted Comments (P1, P2).
  */
 async function computeAuthorPending(
 	store: Store,
@@ -762,7 +984,7 @@ async function computeAuthorPending(
 		return { kind: "empty", reason: "no-active-review" };
 	}
 
-	const diff = await vcs.sync(review.baseSha);
+	const { diff, snapshotFiles } = await syncAndRelocate(store, vcs);
 	const { threads, commentsByThread, reviewState } = loadReviewBundle(
 		store,
 		review,
@@ -773,7 +995,7 @@ async function computeAuthorPending(
 	}
 
 	const threadsById = new Map(threads.map((thread) => [thread.id, thread]));
-	const linesCache = new Map<string, readonly string[] | null>();
+	const linesCache = seedLinesCache(diff.snapshot, snapshotFiles);
 	const authorThreads: AuthorThread[] = [];
 
 	for (const threadId of todo.threadIds) {
@@ -800,25 +1022,27 @@ async function computeAuthorPending(
 }
 
 /**
- * Syncs and returns a single Author-visible Thread with its code excerpt and submitted Comments.
+ * Syncs, relocates anchors, and returns a single Author-visible Thread with its code excerpt and submitted Comments.
  */
 async function getAuthorThread(
 	store: Store,
 	vcs: Vcs,
 	threadId: number,
 ): Promise<AuthorThread> {
+	requireVisibleAuthorThread(store, threadId);
+	const { diff, snapshotFiles } = await syncAndRelocate(store, vcs);
 	const { review, thread, submittedComments } = requireVisibleAuthorThread(
 		store,
 		threadId,
 	);
-	const diff = await vcs.sync(review.baseSha);
+	const linesCache = seedLinesCache(diff.snapshot, snapshotFiles);
 	return buildAuthorThread(
 		vcs,
 		review.baseSha,
 		diff.snapshot,
 		thread,
 		submittedComments,
-		new Map(),
+		linesCache,
 	);
 }
 
@@ -926,23 +1150,22 @@ async function applyAuthorStatusChange(
 	}
 
 	let snapshot: string | null = null;
-	if (
-		committed.updatedThread.kind === "line" &&
-		!committed.updatedThread.outdated
-	) {
-		const diff = await runSyncExclusive(() =>
-			vcs.sync(committed.review.baseSha),
-		);
-		snapshot = diff.snapshot;
+	let threadForResponse = committed.updatedThread;
+	let linesCache = new Map<string, readonly string[] | null>();
+	if (committed.updatedThread.kind === "line") {
+		const synced = await runSyncExclusive(() => syncAndRelocate(store, vcs));
+		snapshot = synced.diff.snapshot;
+		linesCache = seedLinesCache(snapshot, synced.snapshotFiles);
+		threadForResponse = store.getThread(threadId) ?? committed.updatedThread;
 	}
 
 	const authorThread = await buildAuthorThread(
 		vcs,
 		committed.review.baseSha,
 		snapshot,
-		committed.updatedThread,
+		threadForResponse,
 		committed.updatedComments,
-		new Map(),
+		linesCache,
 	);
 	return { thread: authorThread, changed: committed.changed };
 }
@@ -1077,6 +1300,23 @@ async function readAuthorThreadCode(
 		lines: fileLines.slice(thread.curStart - 1, thread.curEnd),
 		after: fileLines.slice(thread.curEnd, thread.curEnd + ANCHOR_CONTEXT_LINES),
 	};
+}
+
+/**
+ * Pre-populates a `linesCache` from working-tree file contents already read during sync.
+ */
+function seedLinesCache(
+	snapshot: string,
+	snapshotFiles: ReadonlyMap<string, string | null>,
+): Map<string, readonly string[] | null> {
+	const cache = new Map<string, readonly string[] | null>();
+	for (const [filePath, text] of snapshotFiles) {
+		cache.set(
+			`${snapshot}:${filePath}`,
+			text === null ? null : splitFileLines(text),
+		);
+	}
+	return cache;
 }
 
 /**

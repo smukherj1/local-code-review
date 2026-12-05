@@ -240,6 +240,7 @@ export function DiffView({
 							<ThreadCard
 								thread={item.thread}
 								rangeLabel={formatDisplayRange(item)}
+								outdated={item.outdated}
 								onReply={onReply}
 								onEditComment={onEditComment}
 								onDeleteComment={onDeleteComment}
@@ -510,6 +511,7 @@ function renderDiffRow(args: RenderRowArgs) {
 				<ThreadCard
 					thread={item.thread}
 					rangeLabel={formatDisplayRange(item)}
+					outdated={item.outdated}
 					onReply={args.onReply}
 					onEditComment={args.onEditComment}
 					onDeleteComment={args.onDeleteComment}

@@ -310,7 +310,7 @@ Mark each sub-milestone's status line `[x]` when it is done. Delete this file on
 
 ## M10: Sync and anchor relocation in the service
 
-- [ ] Status
+- [x] Status
 
 **APIs**
 - ReviewService runs `relocateAnchors` inside every sync and writes `cur_*` and `outdated` in the same transaction. A sync runs in `GET ui/diff`, `GET agent/pending`, `GET agent/threads/:id`, and immediately after a Line Thread is created (T4, T5, D6).
