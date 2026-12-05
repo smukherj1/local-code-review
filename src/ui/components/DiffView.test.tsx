@@ -8,6 +8,7 @@ vi.mock("../api/index.js", () => ({
 	useDiff: vi.fn(),
 	useReviewState: vi.fn(),
 	useFile: vi.fn(),
+	useTree: vi.fn(),
 	useCreateThread: vi.fn(() => ({
 		mutateAsync: vi.fn(),
 		isPending: false,
@@ -59,8 +60,11 @@ vi.mock("../events/index.js", () => ({
 	useUiEvents: vi.fn(),
 }));
 
+import { DiffView } from "./DiffView.js";
+
 const mockedUseDiff = vi.mocked(api.useDiff);
 const mockedUseReviewState = vi.mocked(api.useReviewState);
+const mockedUseFile = vi.mocked(api.useFile);
 
 /** Builds a minimal TanStack Query result stub for `useDiff` and `useReviewState`. */
 function querySuccess<T>(data: T) {
@@ -309,5 +313,175 @@ describe("DiffView and App [unit]", () => {
 
 		const banner = screen.getByTestId("untracked-overflow-banner");
 		expect(banner.textContent).toContain("did you forget a .gitignore?");
+	});
+
+	it("puts the same line numbers on each side in split and unified layouts", () => {
+		// Setup: a modified file with context, paired delete/add, and standalone add lines.
+		// Expect: rendering <DiffView> in unified and split layouts yields the exact same
+		//   ordered base-side line numbers and working-tree-side line numbers.
+		const file: FileDiff = {
+			path: "calc.ts",
+			status: "modified",
+			reviewable: { kind: "ok" },
+			hunks: [
+				{
+					oldStart: 10,
+					oldLines: 4,
+					newStart: 10,
+					newLines: 5,
+					header: "fn calc()",
+					lines: [
+						{ kind: "context", oldNo: 10, newNo: 10, text: "const a = 1;" },
+						{ kind: "del", oldNo: 11, text: "const b = 2;" },
+						{ kind: "del", oldNo: 12, text: "const c = 3;" },
+						{ kind: "add", newNo: 11, text: "const b = 20;" },
+						{ kind: "add", newNo: 12, text: "const c = 30;" },
+						{ kind: "add", newNo: 13, text: "const d = 40;" },
+						{ kind: "context", oldNo: 13, newNo: 14, text: "return a + b;" },
+					],
+				},
+			],
+		};
+
+		const readLineNumbers = (root: HTMLElement) => ({
+			oldNos: Array.from(root.querySelectorAll('[data-testid="old-line-no"]'))
+				.map((el) => el.textContent?.trim() ?? "")
+				.filter((text) => text.length > 0),
+			newNos: Array.from(root.querySelectorAll('[data-testid="new-line-no"]'))
+				.map((el) => el.textContent?.trim() ?? "")
+				.filter((text) => text.length > 0),
+		});
+
+		const { container, rerender } = render(
+			<DiffView file={file} layout="unified" />,
+		);
+		const unifiedNumbers = readLineNumbers(container);
+
+		rerender(<DiffView file={file} layout="split" />);
+		const splitNumbers = readLineNumbers(container);
+
+		expect(splitNumbers).toEqual(unifiedNumbers);
+		expect(splitNumbers.oldNos).toEqual(["10", "11", "12", "13"]);
+		expect(splitNumbers.newNos).toEqual(["10", "11", "12", "13", "14"]);
+	});
+
+	it("expands context between hunks from the full file returned by useFile", () => {
+		// Setup: a modified file with two hunks separated by a 3-line gap (lines 3..5),
+		//   and useFile mocked to return the complete 8-line file.
+		// Expect: before expanding, lines 3..5 are hidden and an expand button for 3 lines is shown;
+		//   clicking it fills the gap with lines 3..5 from the full file.
+		const fullText = [
+			"line 1",
+			"line 2",
+			"gap line 3",
+			"gap line 4",
+			"gap line 5",
+			"line 6",
+			"line 7 changed",
+			"line 8",
+		].join("\n");
+
+		mockedUseFile.mockReturnValue(
+			querySuccess({
+				kind: "text",
+				text: fullText,
+			}) as unknown as ReturnType<typeof api.useFile>,
+		);
+
+		const file: FileDiff = {
+			path: "two-hunks.ts",
+			status: "modified",
+			reviewable: { kind: "ok" },
+			hunks: [
+				{
+					oldStart: 1,
+					oldLines: 2,
+					newStart: 1,
+					newLines: 2,
+					header: "",
+					lines: [
+						{ kind: "context", oldNo: 1, newNo: 1, text: "line 1" },
+						{ kind: "context", oldNo: 2, newNo: 2, text: "line 2" },
+					],
+				},
+				{
+					oldStart: 6,
+					oldLines: 3,
+					newStart: 6,
+					newLines: 3,
+					header: "",
+					lines: [
+						{ kind: "context", oldNo: 6, newNo: 6, text: "line 6" },
+						{ kind: "del", oldNo: 7, text: "line 7 old" },
+						{ kind: "add", newNo: 7, text: "line 7 changed" },
+						{ kind: "context", oldNo: 8, newNo: 8, text: "line 8" },
+					],
+				},
+			],
+		};
+
+		render(
+			<DiffView
+				file={file}
+				layout="unified"
+				snapshot="0000000000000000000000000000000000000002"
+			/>,
+		);
+
+		expect(screen.queryByText("gap line 3")).toBeNull();
+		const expandBtn = screen.getByTestId("expand-gap-between:1");
+		expect(expandBtn.textContent).toContain("Expand 3 lines");
+
+		fireEvent.click(expandBtn);
+
+		expect(screen.getByText("gap line 3")).toBeTruthy();
+		expect(screen.getByText("gap line 4")).toBeTruthy();
+		expect(screen.getByText("gap line 5")).toBeTruthy();
+		expect(screen.queryByTestId("expand-gap-between:1")).toBeNull();
+	});
+
+	it("opens an unchanged file in DiffView and allows creating a Line Thread on any line (T2)", () => {
+		// Setup: render <DiffView> with an unchanged file entry and useFile returning 4 lines.
+		// Expect: all 4 lines render, clicking work line 2 opens the Composer, and submitting
+		//   emits a Line Thread request anchored to line 2 with snapshot and context.
+		const onCreateThread = vi.fn();
+		mockedUseFile.mockReturnValue(
+			querySuccess({
+				kind: "text",
+				text: "alpha\nbeta\ngamma\ndelta\n",
+			}) as unknown as ReturnType<typeof api.useFile>,
+		);
+
+		render(
+			<DiffView
+				file={{ path: "docs/readme.md", status: "unchanged" }}
+				layout="unified"
+				base="base-sha-1"
+				snapshot="snap-sha-2"
+				onCreateThread={onCreateThread}
+			/>,
+		);
+
+		expect(screen.getByText("beta")).toBeTruthy();
+		fireEvent.click(
+			screen.getByRole("button", { name: "Comment on work line 2" }),
+		);
+		const textarea = screen.getByLabelText("Comment body");
+		fireEvent.change(textarea, { target: { value: "Clarify beta" } });
+		fireEvent.click(screen.getByRole("button", { name: "Add Draft" }));
+
+		expect(onCreateThread).toHaveBeenCalledWith({
+			kind: "line",
+			base: "base-sha-1",
+			path: "docs/readme.md",
+			basePath: "docs/readme.md",
+			side: "work",
+			start: 2,
+			end: 2,
+			snapshot: ["beta"],
+			contextBefore: ["alpha"],
+			contextAfter: ["gamma", "delta"],
+			body: "Clarify beta",
+		});
 	});
 });

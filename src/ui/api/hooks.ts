@@ -19,6 +19,7 @@ import type {
 	Side,
 	SubmitResponse,
 	ThreadDto,
+	TreeResponse,
 } from "../../shared/index.js";
 import {
 	addComment,
@@ -31,6 +32,7 @@ import {
 	fetchDiffFile,
 	fetchFile,
 	fetchReviewState,
+	fetchTree,
 	setPendingStatus,
 	submitReview,
 } from "./client.js";
@@ -64,6 +66,12 @@ export const UI_QUERY_KEYS = {
 	 */
 	diffFile: (snapshot: string | null, path: string | null) =>
 		["ui", "diff", "file", snapshot, path] as const,
+	/**
+	 * Builds the cache key for `GET ui/tree`.
+	 *
+	 * @param snapshot - Snapshot tree SHA (or `null` when no diff is loaded).
+	 */
+	tree: (snapshot: string | null) => ["ui", "tree", snapshot] as const,
 };
 
 /**
@@ -125,6 +133,33 @@ export function useFile(
 			return fetchFile(snapshot, path, side, signal, force);
 		},
 		enabled: snapshot !== null && path !== null,
+		staleTime: Number.POSITIVE_INFINITY,
+		refetchOnWindowFocus: false,
+		refetchOnReconnect: false,
+		retry: false,
+	});
+}
+
+/**
+ * Queries the full file list for a frozen snapshot tree (`GET ui/tree`) (U1, U2).
+ *
+ * Disabled when `snapshot` is `null` or empty. Because snapshot trees are immutable, results
+ * never go stale until a Reload yields a new snapshot SHA.
+ *
+ * @param snapshot - Snapshot tree SHA from the loaded diff, or `null` before diff loads.
+ * @returns TanStack Query result for `TreeResponse`.
+ */
+export function useTree(snapshot: string | null): UseQueryResult<TreeResponse> {
+	const enabled = snapshot !== null && snapshot.length > 0;
+	return useQuery({
+		queryKey: UI_QUERY_KEYS.tree(snapshot),
+		queryFn: ({ signal }) => {
+			if (!enabled) {
+				throw new Error("Cannot fetch tree without snapshot.");
+			}
+			return fetchTree(snapshot, signal);
+		},
+		enabled,
 		staleTime: Number.POSITIVE_INFINITY,
 		refetchOnWindowFocus: false,
 		refetchOnReconnect: false,

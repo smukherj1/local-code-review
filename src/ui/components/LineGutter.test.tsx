@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CreateThreadRequest, FileDiff } from "../../shared/index.js";
@@ -43,14 +44,17 @@ describe("LineGutter shift-click range snapping [unit]", () => {
 		};
 
 		const onCreateThread = vi.fn<(req: CreateThreadRequest) => void>();
+		const queryClient = new QueryClient();
 
 		render(
-			<DiffView
-				file={file}
-				layout="unified"
-				base="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-				onCreateThread={onCreateThread}
-			/>,
+			<QueryClientProvider client={queryClient}>
+				<DiffView
+					file={file}
+					layout="unified"
+					base="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+					onCreateThread={onCreateThread}
+				/>
+			</QueryClientProvider>,
 		);
 
 		// Start selection on deleted line 11 (base side).

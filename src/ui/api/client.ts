@@ -17,6 +17,7 @@ import {
 	type Side,
 	type SubmitResponse,
 	type ThreadDto,
+	type TreeResponse,
 } from "../../shared/index.js";
 
 /** Base path for all cookie-authenticated Reviewer HTTP routes. */
@@ -149,6 +150,27 @@ export function fetchFile(
 		`${UI_API_PREFIX}/file?${params.toString()}`,
 		"GET",
 		`load file "${path}" (${side})`,
+		{ signal },
+	);
+}
+
+/**
+ * Fetches the full list of workspace-relative file paths in a frozen snapshot tree (`GET ui/tree`).
+ *
+ * @param snapshot - Snapshot tree SHA from the loaded diff.
+ * @param signal - Optional abort signal passed through to `fetch`.
+ * @returns Parsed `TreeResponse` listing tracked and untracked non-ignored files.
+ * @throws {UiApiError} When the network request fails or the server returns a non-2xx status.
+ */
+export function fetchTree(
+	snapshot: string,
+	signal?: AbortSignal,
+): Promise<TreeResponse> {
+	const params = new URLSearchParams({ snapshot });
+	return requestUiJson<TreeResponse>(
+		`${UI_API_PREFIX}/tree?${params.toString()}`,
+		"GET",
+		"load workspace file tree",
 		{ signal },
 	);
 }

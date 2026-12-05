@@ -238,6 +238,26 @@ export type FileQuery = z.infer<typeof FileQuerySchema>;
 /** Response of `GET ui/file` (reuses `FileContent`). */
 export type FileContentResponse = FileContent;
 
+/** Query parameters for `GET ui/tree`. */
+export const TreeQuerySchema = z.object({
+	/** Snapshot tree SHA returned by `GET ui/diff`. */
+	snapshot: z.string().min(1),
+});
+
+/** `GET ui/tree` query parameters; see `TreeQuerySchema`. */
+export type TreeQuery = z.infer<typeof TreeQuerySchema>;
+
+/** Response of `GET ui/tree` listing every file in the frozen snapshot tree (U1, U2). */
+export const TreeResponseSchema = z.object({
+	/** Snapshot tree SHA whose file list is returned. */
+	snapshot: z.string().min(1),
+	/** Sorted workspace-relative paths of all tracked and untracked non-ignored files in `snapshot`. */
+	files: z.array(z.string()),
+});
+
+/** `GET ui/tree` response; see `TreeResponseSchema`. */
+export type TreeResponse = z.infer<typeof TreeResponseSchema>;
+
 /** Request body for `POST ui/threads`. */
 export const CreateThreadRequestSchema = z
 	.discriminatedUnion("kind", [

@@ -17,4 +17,5 @@ export {
 	useReviewState,
 	useSetPendingStatus,
 	useSubmitReview,
+	useTree,
 } from "./hooks.js";

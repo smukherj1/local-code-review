@@ -17,6 +17,7 @@ vi.mock("./api/index.js", async () => {
 		useDiff: vi.fn(),
 		useReviewState: vi.fn(),
 		useFile: vi.fn(),
+		useTree: vi.fn(),
 		useCreateThread: vi.fn(() => ({
 			mutateAsync: vi.fn(),
 			isPending: false,

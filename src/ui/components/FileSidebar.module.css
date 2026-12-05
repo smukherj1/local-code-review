@@ -8,23 +8,72 @@
 	overflow: hidden;
 }
 
+.toolbar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 8px 12px;
+	border-bottom: 1px solid var(--lcr-border);
+	flex-shrink: 0;
+}
+
 .heading {
 	margin: 0;
-	padding: 10px 12px;
 	font-size: 12px;
 	font-weight: 600;
 	text-transform: uppercase;
 	letter-spacing: 0.04em;
 	color: var(--lcr-fg-muted);
-	border-bottom: 1px solid var(--lcr-border);
+}
+
+.toggleButton {
+	padding: 2px 8px;
+	border: 1px solid var(--lcr-border);
+	border-radius: 5px;
+	background: var(--lcr-bg);
+	color: var(--lcr-fg-muted);
+	font-size: 11.5px;
+	font-weight: 500;
+	cursor: pointer;
+}
+
+.toggleButton:hover {
+	color: var(--lcr-fg);
+}
+
+.toggleButtonActive {
+	background: var(--lcr-accent-subtle);
+	border-color: var(--lcr-accent);
+	color: var(--lcr-fg);
+	font-weight: 600;
+}
+
+.scrollArea {
+	flex: 1;
+	overflow-y: auto;
+	min-height: 0;
+}
+
+.group {
+	border-top: 1px solid var(--lcr-border);
+	padding-top: 4px;
+}
+
+.groupHeading {
+	margin: 0;
+	padding: 8px 12px 4px;
+	font-size: 11.5px;
+	font-weight: 600;
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+	color: var(--lcr-fg-muted);
 }
 
 .list {
 	list-style: none;
 	margin: 0;
 	padding: 6px 0;
-	overflow-y: auto;
-	flex: 1;
 }
 
 .itemButton {
@@ -85,6 +134,14 @@
 
 .statusSymlink {
 	color: var(--lcr-fg-muted);
+}
+
+.statusUnchanged {
+	color: var(--lcr-fg-muted);
+}
+
+.statusCommented {
+	color: var(--lcr-accent);
 }
 
 .path {

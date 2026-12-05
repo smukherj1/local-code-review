@@ -415,7 +415,7 @@ Mark each sub-milestone's status line `[x]` when it is done. Delete this file on
 
 ## M15: Full-file view, layouts and navigation
 
-- [ ] Status
+- [x] Status
 
 **APIs**
 - `GET ui/tree?snapshot` returns every file in the snapshot: tracked, plus untracked files that aren't ignored. `GET ui/file` serves only paths in that tree. It rejects `..`, absolute paths and unknown paths with 404, and never follows a symlink, because it reads blobs, not files on disk.

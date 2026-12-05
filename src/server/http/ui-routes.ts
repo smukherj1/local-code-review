@@ -9,6 +9,7 @@ import {
 	EditCommentRequestSchema,
 	FileQuerySchema,
 	SetPendingStatusRequestSchema,
+	TreeQuerySchema,
 } from "../../shared/index.js";
 import type { EventBus, ReviewService } from "../services/index.js";
 import { parseJsonBody, parseThreadIdParam } from "./parse.js";
@@ -78,6 +79,23 @@ export function registerUiRoutes(
 			return errorResponse(c, 404, "not-found", "File not found in tree.");
 		}
 		return c.json(content);
+	});
+
+	app.get(`${uiPrefix}/tree`, async (c) => {
+		const parsed = TreeQuerySchema.safeParse({
+			snapshot: c.req.query("snapshot"),
+		});
+		if (!parsed.success) {
+			return errorResponse(
+				c,
+				400,
+				"invalid-request",
+				"Invalid query parameters for ui/tree.",
+				parsed.error.issues,
+			);
+		}
+		const tree = await review.reviewer.getTree(parsed.data);
+		return c.json(tree);
 	});
 
 	app.post(`${uiPrefix}/threads`, async (c) => {

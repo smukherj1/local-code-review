@@ -88,6 +88,8 @@ export type {
 	SubmitResponse,
 	ThreadDto,
 	ThreadPosition,
+	TreeQuery,
+	TreeResponse,
 	UiEvent,
 } from "./ui-api.js";
 export {
@@ -111,5 +113,7 @@ export {
 	ThreadDtoSchema,
 	ThreadPositionSchema,
 	ThreadStatusSchema,
+	TreeQuerySchema,
+	TreeResponseSchema,
 	UiEventSchema,
 } from "./ui-api.js";

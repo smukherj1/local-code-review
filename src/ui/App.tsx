@@ -20,10 +20,17 @@ import {
 	useReviewState,
 	useSetPendingStatus,
 	useSubmitReview,
+	useTree,
 } from "./api/index.js";
 import { CompleteReviewDialog } from "./components/CompleteReviewDialog.js";
-import { DiffView, type DisplayLineThread } from "./components/DiffView.js";
+import {
+	type DiffLayout,
+	DiffView,
+	type DiffViewFile,
+	type DisplayLineThread,
+} from "./components/DiffView.js";
 import { FileSidebar } from "./components/FileSidebar.js";
+import { FuzzyFinder } from "./components/FuzzyFinder.js";
 import { ReloadBanner } from "./components/ReloadBanner.js";
 import { RepoStateBanners } from "./components/RepoStateBanners.js";
 import { SubmitBar } from "./components/SubmitBar.js";
@@ -57,6 +64,8 @@ export function App() {
 	const loadDiffFileMutation = useLoadDiffFile();
 
 	const [selectedPath, setSelectedPath] = useState<string | null>(null);
+	const [layout, setLayout] = useState<DiffLayout>("unified");
+	const [fuzzyOpen, setFuzzyOpen] = useState(false);
 	const [loadedDiffFiles, setLoadedDiffFiles] = useState<
 		Record<string, DiffFileResponse>
 	>({});
@@ -74,29 +83,51 @@ export function App() {
 		document.title = `(${waitingOnReviewer}) lcr`;
 	}, [waitingOnReviewer]);
 
+	useEffect(() => {
+		const handleGlobalKeyDown = (event: KeyboardEvent): void => {
+			if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "p") {
+				event.preventDefault();
+				setFuzzyOpen((prev) => !prev);
+			}
+		};
+		window.addEventListener("keydown", handleGlobalKeyDown);
+		return () => window.removeEventListener("keydown", handleGlobalKeyDown);
+	}, []);
+
 	const diffPayload = diffQuery.data?.diff;
 	const snapshotSha = diffQuery.data?.snapshot ?? "";
+	const treeQuery = useTree(snapshotSha.length > 0 ? snapshotSha : null);
+	const treeFiles = treeQuery?.data?.files ?? [];
 	const files = diffPayload?.kind === "ok" ? diffPayload.files : [];
 	const conflicts = diffQuery.data?.conflicts ?? [];
 	const untrackedOverflow = diffQuery.data?.untrackedOverflow ?? false;
 	const isBaseMissing = diffPayload?.kind === "base-missing";
-	const selectedFile = useMemo(() => {
-		if (files.length === 0) {
+	const selectedFile = useMemo<DiffViewFile | null>(() => {
+		if (selectedPath !== null) {
+			const changed = files.find((file) => file.path === selectedPath);
+			if (changed !== undefined) {
+				const loaded = loadedDiffFiles[`${snapshotSha}:${changed.path}`];
+				if (loaded === undefined) {
+					return changed;
+				}
+				return {
+					...changed,
+					reviewable: loaded.reviewable,
+					hunks: loaded.hunks,
+				};
+			}
+			return { path: selectedPath, status: "unchanged" };
+		}
+		const firstChanged = files[0] ?? null;
+		if (firstChanged === null) {
 			return null;
 		}
-		const baseSelected =
-			selectedPath !== null
-				? (files.find((file) => file.path === selectedPath) ?? files[0] ?? null)
-				: (files[0] ?? null);
-		if (baseSelected === null) {
-			return null;
-		}
-		const loaded = loadedDiffFiles[`${snapshotSha}:${baseSelected.path}`];
+		const loaded = loadedDiffFiles[`${snapshotSha}:${firstChanged.path}`];
 		if (loaded === undefined) {
-			return baseSelected;
+			return firstChanged;
 		}
 		return {
-			...baseSelected,
+			...firstChanged,
 			reviewable: loaded.reviewable,
 			hunks: loaded.hunks,
 		};
@@ -124,6 +155,17 @@ export function App() {
 		}
 		return allLineThreads.filter((item) => item.path === selectedFile.path);
 	}, [allLineThreads, selectedFile]);
+
+	const commentedUnchangedPaths = useMemo(() => {
+		const changedPaths = new Set(files.map((file) => file.path));
+		const unique = new Set<string>();
+		for (const item of allLineThreads) {
+			if (!changedPaths.has(item.path)) {
+				unique.add(item.path);
+			}
+		}
+		return [...unique].sort();
+	}, [files, allLineThreads]);
 
 	const isThreadMutationBusy =
 		createThreadMutation.isPending ||
@@ -253,6 +295,14 @@ export function App() {
 					)}
 				</div>
 				<div className={styles.topbarActions}>
+					<button
+						type="button"
+						className={styles.goToFileButton}
+						disabled={snapshotSha.length === 0}
+						onClick={() => setFuzzyOpen(true)}
+					>
+						Go to file
+					</button>
 					<SubmitBar
 						draftCount={draftCount}
 						onSubmit={handleSubmit}
@@ -297,6 +347,9 @@ export function App() {
 			<div className={styles.body}>
 				<FileSidebar
 					files={files}
+					treeFiles={treeFiles}
+					isTreeLoading={treeQuery?.isPending ?? false}
+					commentedUnchangedPaths={commentedUnchangedPaths}
 					selectedPath={selectedFile?.path ?? null}
 					onSelectFile={setSelectedPath}
 				/>
@@ -352,8 +405,10 @@ export function App() {
 					) : (
 						<DiffView
 							file={selectedFile}
-							layout="unified"
+							layout={layout}
+							onLayoutChange={setLayout}
 							base={diffQuery.data?.base}
+							snapshot={snapshotSha}
 							threads={selectedFileThreads}
 							onCreateThread={handleCreateThread}
 							onReply={handleReply}
@@ -382,6 +437,13 @@ export function App() {
 					setCompleteDialog(null);
 					setCompleteError(null);
 				}}
+			/>
+
+			<FuzzyFinder
+				open={fuzzyOpen}
+				files={treeFiles}
+				onSelect={setSelectedPath}
+				onClose={() => setFuzzyOpen(false)}
 			/>
 		</div>
 	);

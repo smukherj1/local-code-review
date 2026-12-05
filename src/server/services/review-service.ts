@@ -19,6 +19,8 @@ import {
 	type SubmitResponse,
 	type ThreadDto,
 	type ThreadPosition,
+	type TreeQuery,
+	type TreeResponse,
 } from "../../shared/index.js";
 import type { DiffSnapshot, Vcs } from "../io/vcs/index.js";
 import {
@@ -100,6 +102,16 @@ export interface ReviewerService {
 	 * @returns `"text"`, `"binary"`, or `"missing"` `FileContent`.
 	 */
 	readFile(query: FileQuery): Promise<FileContent>;
+
+	/**
+	 * Lists every workspace-relative file path present in the frozen `snapshot` tree (tracked
+	 * plus untracked non-ignored files) for the full-tree sidebar and fuzzy finder (U1, U2).
+	 *
+	 * @param query - Snapshot tree SHA returned by `GET ui/diff`.
+	 * @returns Snapshot SHA and sorted workspace-relative file paths.
+	 * @throws {ServiceError} With `"not-found"` if the snapshot tree does not exist.
+	 */
+	getTree(query: TreeQuery): Promise<TreeResponse>;
 
 	/**
 	 * Creates a new Line or Workspace Thread with its opening Draft Comment.
@@ -293,6 +305,7 @@ export function createReviewService(
 			runSyncExclusive(() => computeDiff(store, vcs, loadedDiffCache)),
 		getDiffFile: (query) => loadDiffFile(store, vcs, loadedDiffCache, query),
 		readFile: (query) => readSnapshotFile(store, vcs, query),
+		getTree: (query) => listSnapshotTree(vcs, query),
 		createThread: (input) =>
 			createThreadWithReview(
 				store,
@@ -662,6 +675,24 @@ async function readSnapshotFile(
 	const review = store.getActiveReview();
 	const base = review !== null ? review.baseSha : await vcs.currentBase();
 	return vcs.readFile(base, query.path, options);
+}
+
+/**
+ * Lists every file in the frozen `snapshot` tree, rejecting unknown or invalid snapshot SHAs with 404.
+ */
+async function listSnapshotTree(
+	vcs: Vcs,
+	query: TreeQuery,
+): Promise<TreeResponse> {
+	const exists = await vcs.baseExists(query.snapshot);
+	if (!exists) {
+		throw new ServiceError(
+			"not-found",
+			`Snapshot tree "${query.snapshot}" was not found.`,
+		);
+	}
+	const files = await vcs.listFiles(query.snapshot);
+	return { snapshot: query.snapshot, files };
 }
 
 /**

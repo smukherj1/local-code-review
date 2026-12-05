@@ -1,0 +1,78 @@
+.backdrop {
+	position: fixed;
+	inset: 0;
+	background: rgba(0, 0, 0, 0.35);
+	display: flex;
+	align-items: flex-start;
+	justify-content: center;
+	padding-top: 12vh;
+	z-index: 100;
+}
+
+.dialog {
+	width: min(560px, 92vw);
+	max-height: 70vh;
+	background: var(--lcr-bg);
+	border: 1px solid var(--lcr-border);
+	border-radius: 10px;
+	box-shadow: 0 14px 36px rgba(0, 0, 0, 0.22);
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
+}
+
+.input {
+	width: 100%;
+	padding: 12px 14px;
+	border: 0;
+	border-bottom: 1px solid var(--lcr-border);
+	background: var(--lcr-bg);
+	color: var(--lcr-fg);
+	font-family: var(--lcr-font-mono);
+	font-size: 13.5px;
+	outline: none;
+}
+
+.list {
+	list-style: none;
+	margin: 0;
+	padding: 6px 0;
+	overflow-y: auto;
+	flex: 1;
+}
+
+.item {
+	width: 100%;
+	padding: 7px 14px;
+	border: 0;
+	background: transparent;
+	color: var(--lcr-fg);
+	font-family: var(--lcr-font-mono);
+	font-size: 12.5px;
+	text-align: left;
+	cursor: pointer;
+	display: block;
+}
+
+.itemActive {
+	background: var(--lcr-accent-subtle);
+}
+
+.pathText {
+	display: block;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.highlight {
+	background: transparent;
+	color: var(--lcr-accent);
+	font-weight: 700;
+}
+
+.empty {
+	padding: 18px 14px;
+	color: var(--lcr-fg-muted);
+	font-size: 13px;
+}

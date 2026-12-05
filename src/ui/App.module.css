@@ -38,6 +38,7 @@
 	gap: 12px;
 }
 
+.goToFileButton,
 .completeButton,
 .reloadButton {
 	padding: 4px 12px;
@@ -50,12 +51,14 @@
 	cursor: pointer;
 }
 
+.goToFileButton:disabled,
 .completeButton:disabled,
 .reloadButton:disabled {
 	opacity: 0.6;
 	cursor: default;
 }
 
+.goToFileButton:hover:not(:disabled),
 .completeButton:hover:not(:disabled),
 .reloadButton:hover:not(:disabled) {
 	background: var(--lcr-bg-subtle);

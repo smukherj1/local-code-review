@@ -1,15 +1,15 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
 import type {
 	CollapsedReason,
 	CreateThreadRequest,
 	DiffLine,
 	FileDiff,
-	Hunk,
 	PendingStatusChange,
 	Side,
 	ThreadDto,
 } from "../../shared/index.js";
+import { useFile } from "../api/index.js";
 import {
 	detectLanguage,
 	highlightFile,
@@ -18,6 +18,20 @@ import {
 import { Composer } from "./Composer.js";
 import styles from "./DiffView.module.css";
 import {
+	buildDisplayBlocks,
+	buildUnchangedHunks,
+	type ContextGap,
+	type DiffLayout,
+	type DiffViewFile,
+	type DisplayBlock,
+	type IndexedDiffLine,
+	isSideLineSelected,
+	pairLinesForSplit,
+	type SplitLinePair,
+	splitFileLines,
+	type UnchangedFileEntry,
+} from "./diff-model.js";
+import {
 	computeLineSelection,
 	LineGutter,
 	type LineGutterClick,
@@ -25,8 +39,7 @@ import {
 } from "./LineGutter.js";
 import { ThreadCard } from "./ThreadCard.js";
 
-/** Supported diff presentation layouts (`"split"` is added in M15). */
-export type DiffLayout = "unified";
+export type { DiffLayout, DiffViewFile, UnchangedFileEntry };
 
 /** Line Thread paired with its display position on the currently loaded diff. */
 export type DisplayLineThread = {
@@ -46,12 +59,16 @@ export type DisplayLineThread = {
 
 /** Props for `<DiffView>`. */
 export type DiffViewProps = {
-	/** Parsed diff for the single file currently selected in the sidebar. */
-	readonly file: FileDiff;
-	/** Diff layout mode (`"unified"`). */
+	/** Parsed diff for a changed file, or an unchanged workspace file entry (T2). */
+	readonly file: DiffViewFile;
+	/** Diff layout mode (`"unified"` or `"split"`). */
 	readonly layout: DiffLayout;
+	/** Optional callback invoked when the Reviewer toggles between Unified and Split layouts. */
+	readonly onLayoutChange?: (layout: DiffLayout) => void;
 	/** Base SHA of the loaded diff, sent when creating a Line Thread. */
 	readonly base?: string;
+	/** Snapshot tree SHA of the loaded diff, used by `useFile` for context expansion and unchanged files. */
+	readonly snapshot?: string;
 	/** Line Threads positioned on `file.path` for the currently loaded diff. */
 	readonly threads?: readonly DisplayLineThread[];
 	/** Creates a new Line Thread when the Reviewer submits the inline `<Composer>`. */
@@ -86,7 +103,7 @@ export type DiffViewProps = {
 	readonly loadCollapsedError?: string | null;
 };
 
-/** Flattened virtualized row representing a hunk header, diff line, inline Thread, or Composer. */
+/** Flattened virtualized row representing a hunk header, gap control, diff line, split pair, Thread, or Composer. */
 type DiffRow =
 	| {
 			/** Row kind for a unified hunk header (`@@ ... @@`). */
@@ -97,7 +114,15 @@ type DiffRow =
 			readonly text: string;
 	  }
 	| {
-			/** Row kind for an individual context, added, or deleted diff line. */
+			/** Row kind for an expandable context gap between hunks (or at file start/end). */
+			readonly kind: "expand";
+			/** Stable key for React reconciliation. */
+			readonly key: string;
+			/** Gap metadata driving the expand button. */
+			readonly gap: ContextGap;
+	  }
+	| {
+			/** Row kind for an individual context, added, or deleted diff line (unified layout). */
 			readonly kind: "line";
 			/** Stable key for React reconciliation. */
 			readonly key: string;
@@ -105,6 +130,14 @@ type DiffRow =
 			readonly codeIndex: number;
 			/** Underlying `DiffLine` data from the hunk. */
 			readonly line: DiffLine;
+	  }
+	| {
+			/** Row kind for a side-by-side pair of Base and working-tree lines (split layout). */
+			readonly kind: "split-line";
+			/** Stable key for React reconciliation. */
+			readonly key: string;
+			/** Paired Base (`left`) and working-tree (`right`) lines. */
+			readonly pair: SplitLinePair;
 	  }
 	| {
 			/** Row kind for an inline Line Thread rendered beneath its anchored end line. */
@@ -123,7 +156,7 @@ type DiffRow =
 			readonly selection: LineSelection;
 	  };
 
-/** Fixed pixel height of each hunk header or diff line row for TanStack Virtual estimation. */
+/** Fixed pixel height of each hunk header, expand control, or diff line row for TanStack Virtual. */
 const ROW_HEIGHT_PX = 22;
 
 /** Estimated pixel height for an inline `<ThreadCard>` before dynamic measurement. */
@@ -142,18 +175,20 @@ const INITIAL_VIEWPORT_RECT = { width: 800, height: 600 };
 const NOOP = (): void => undefined;
 
 /**
- * Virtualised single-file diff viewer built on TanStack Virtual.
+ * Virtualised single-file diff and full-file viewer built on TanStack Virtual.
  *
- * Renders unified hunk headers, clickable `<LineGutter>` cells for single-line or shift-click
- * range selection, lazy Shiki syntax highlighting, inline `<ThreadCard>`s pinned to the loaded
- * diff positions, and an inline `<Composer>` for creating new Line Threads.
+ * Supports unified and split layouts (D3), expandable context from `useFile`, unchanged
+ * workspace files with Line Threads on any line (T2), clickable `<LineGutter>` range selection,
+ * lazy Shiki syntax highlighting, inline `<ThreadCard>`s, and an inline `<Composer>`.
  *
- * @param props - File diff, layout, positioned Threads, and mutation callbacks.
+ * @param props - File diff or unchanged file entry, layout, snapshot, Threads, and callbacks.
  */
 export function DiffView({
 	file,
 	layout,
+	onLayoutChange,
 	base = "",
+	snapshot,
 	threads = [],
 	onCreateThread = NOOP,
 	onReply = NOOP,
@@ -169,21 +204,84 @@ export function DiffView({
 }: DiffViewProps) {
 	const scrollRef = useRef<HTMLDivElement | null>(null);
 	const [selection, setSelection] = useState<LineSelection | null>(null);
+	const [expandedGaps, setExpandedGaps] = useState<ReadonlySet<string>>(
+		() => new Set(),
+	);
+	const [forceLoadFile, setForceLoadFile] = useState(false);
 
-	// Clear any active line selection when switching to a different file.
-	// biome-ignore lint/correctness/useExhaustiveDependencies: reset selection specifically on file path change
+	const isUnchanged = file.status === "unchanged";
+	const isDeleted = !isUnchanged && file.status === "deleted";
+	const fileSide: Side = isDeleted ? "base" : "work";
+	const shouldFetchFullFile = isUnchanged || expandedGaps.size > 0;
+	const fullFileQuery = useFile(
+		shouldFetchFullFile && snapshot ? snapshot : null,
+		shouldFetchFullFile ? file.path : null,
+		fileSide,
+		forceLoadFile,
+	);
+	const fullFileContent = fullFileQuery?.data;
+
+	// Reset local selection and expanded context whenever the selected file or snapshot changes.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: reset local view state on file or snapshot change
 	useEffect(() => {
 		setSelection(null);
-	}, [file.path]);
+		setExpandedGaps(new Set());
+		setForceLoadFile(false);
+	}, [file.path, snapshot]);
 
-	const { diffLines, codeText } = useMemo(
-		() => collectDiffLines(file.hunks),
-		[file.hunks],
+	const fullLines = useMemo(() => {
+		if (fullFileContent?.kind !== "text") {
+			return null;
+		}
+		return splitFileLines(fullFileContent.text);
+	}, [fullFileContent]);
+
+	const baseHunks = useMemo(() => {
+		if (isUnchanged) {
+			return fullLines !== null ? buildUnchangedHunks(fullLines) : [];
+		}
+		return file.hunks;
+	}, [isUnchanged, fullLines, file]);
+
+	const canExpand =
+		!isUnchanged &&
+		snapshot !== undefined &&
+		snapshot.length > 0 &&
+		file.status !== "added" &&
+		file.status !== "submodule" &&
+		file.status !== "symlink" &&
+		file.reviewable.kind === "ok";
+
+	const { blocks, diffLines, codeText, effectiveHunks } = useMemo(
+		() =>
+			buildDisplayBlocks(baseHunks, expandedGaps, fullLines, {
+				isUnchanged,
+				isDeleted,
+				canExpand,
+			}),
+		[baseHunks, expandedGaps, fullLines, isUnchanged, isDeleted, canExpand],
 	);
 
+	// Synthetic FileDiff passed to Composer so expanded context and unchanged files
+	// provide full T3 snapshot/context extraction and the right basePath.
+	const composerFile = useMemo<FileDiff>(() => {
+		if (isUnchanged) {
+			return {
+				path: file.path,
+				status: "modified",
+				reviewable: { kind: "ok" },
+				hunks: effectiveHunks,
+			};
+		}
+		return {
+			...file,
+			hunks: effectiveHunks,
+		};
+	}, [isUnchanged, file, effectiveHunks]);
+
 	const { rows, unattachedThreads } = useMemo(
-		() => buildVirtualRows(file.hunks, threads, selection),
-		[file.hunks, threads, selection],
+		() => buildVirtualRows(blocks, layout, threads, selection),
+		[blocks, layout, threads, selection],
 	);
 
 	const lang = useMemo(() => detectLanguage(file.path), [file.path]);
@@ -225,6 +323,17 @@ export function DiffView({
 		setSelection((current) => computeLineSelection(current, click, diffLines));
 	};
 
+	const handleExpandGap = (gapId: string): void => {
+		setExpandedGaps((prev) => {
+			if (prev.has(gapId)) {
+				return prev;
+			}
+			const next = new Set(prev);
+			next.add(gapId);
+			return next;
+		});
+	};
+
 	const handleCreateThread = async (
 		request: CreateThreadRequest,
 	): Promise<void> => {
@@ -233,9 +342,12 @@ export function DiffView({
 	};
 
 	const headerTitle =
-		file.status === "renamed" && file.oldPath
+		!isUnchanged && file.status === "renamed" && file.oldPath
 			? `${file.oldPath} → ${file.path}`
 			: file.path;
+
+	const isLoadingFullFile =
+		fullFileQuery?.isPending === true || fullFileQuery?.isFetching === true;
 
 	return (
 		<section
@@ -244,13 +356,46 @@ export function DiffView({
 			aria-label={`Diff for ${file.path}`}
 		>
 			<header className={styles.header}>
-				<span className={styles.filePath}>{headerTitle}</span>
-				{file.submodule !== undefined && (
-					<span className={styles.statusBadge} data-testid="submodule-summary">
-						{file.submodule.summary}
-					</span>
+				<div className={styles.headerLeft}>
+					<span className={styles.filePath}>{headerTitle}</span>
+					{!isUnchanged && file.submodule !== undefined && (
+						<span
+							className={styles.statusBadge}
+							data-testid="submodule-summary"
+						>
+							{file.submodule.summary}
+						</span>
+					)}
+					<span className={styles.statusBadge}>{file.status}</span>
+				</div>
+				{onLayoutChange !== undefined && !isUnchanged && (
+					<fieldset className={styles.layoutToggle} aria-label="Diff layout">
+						<button
+							type="button"
+							className={
+								layout === "unified"
+									? `${styles.layoutButton} ${styles.layoutButtonActive}`
+									: styles.layoutButton
+							}
+							aria-pressed={layout === "unified"}
+							onClick={() => onLayoutChange("unified")}
+						>
+							Unified
+						</button>
+						<button
+							type="button"
+							className={
+								layout === "split"
+									? `${styles.layoutButton} ${styles.layoutButtonActive}`
+									: styles.layoutButton
+							}
+							aria-pressed={layout === "split"}
+							onClick={() => onLayoutChange("split")}
+						>
+							Split
+						</button>
+					</fieldset>
 				)}
-				<span className={styles.statusBadge}>{file.status}</span>
 			</header>
 
 			{unattachedThreads.length > 0 && (
@@ -278,14 +423,146 @@ export function DiffView({
 				</div>
 			)}
 
-			{file.reviewable.kind === "binary" ? (
+			{renderBody({
+				file,
+				isUnchanged,
+				fullFileContent,
+				isLoadingFullFile,
+				fullFileError: fullFileQuery?.isError
+					? fullFileQuery.error instanceof Error
+						? fullFileQuery.error.message
+						: "Failed to load file."
+					: null,
+				onForceLoadFile: () => setForceLoadFile(true),
+				onLoadAnyway,
+				isLoadingCollapsed,
+				loadCollapsedError,
+				rows,
+				scrollRef,
+				virtualizer,
+				tokens,
+				composerFile,
+				base,
+				selection,
+				onLineClick: handleLineClick,
+				onExpandGap: handleExpandGap,
+				onCreateThread: handleCreateThread,
+				onCancelComposer: () => setSelection(null),
+				onReply,
+				onEditComment,
+				onDeleteComment,
+				onSetPendingStatus,
+				onClearPendingStatus,
+				isBusy,
+				createError,
+			})}
+		</section>
+	);
+}
+
+/** Arguments for rendering the main body area of `<DiffView>`. */
+type RenderBodyArgs = {
+	readonly file: DiffViewFile;
+	readonly isUnchanged: boolean;
+	readonly fullFileContent:
+		| { readonly kind: "text"; readonly text: string }
+		| { readonly kind: "binary" }
+		| { readonly kind: "too-large" }
+		| { readonly kind: "missing" }
+		| undefined;
+	readonly isLoadingFullFile: boolean;
+	readonly fullFileError: string | null;
+	readonly onForceLoadFile: () => void;
+	readonly onLoadAnyway?: (path: string) => void | Promise<void>;
+	readonly isLoadingCollapsed: boolean;
+	readonly loadCollapsedError: string | null;
+	readonly rows: readonly DiffRow[];
+	readonly scrollRef: React.RefObject<HTMLDivElement | null>;
+	readonly virtualizer: ReturnType<
+		typeof useVirtualizer<HTMLDivElement, Element>
+	>;
+	readonly tokens: readonly TokenLine[] | null;
+	readonly composerFile: FileDiff;
+	readonly base: string;
+	readonly selection: LineSelection | null;
+	readonly onLineClick: (click: LineGutterClick) => void;
+	readonly onExpandGap: (gapId: string) => void;
+	readonly onCreateThread: (request: CreateThreadRequest) => Promise<void>;
+	readonly onCancelComposer: () => void;
+	readonly onReply: (threadId: number, body: string) => void | Promise<void>;
+	readonly onEditComment: (
+		commentId: string,
+		body: string,
+	) => void | Promise<void>;
+	readonly onDeleteComment: (commentId: string) => void | Promise<void>;
+	readonly onSetPendingStatus: (
+		threadId: number,
+		change: PendingStatusChange,
+	) => void | Promise<void>;
+	readonly onClearPendingStatus: (threadId: number) => void | Promise<void>;
+	readonly isBusy: boolean;
+	readonly createError: string | null;
+};
+
+/** Renders the reviewability notices, loading states, empty states, or virtualized rows. */
+function renderBody(args: RenderBodyArgs) {
+	const { file, fullFileContent, isLoadingFullFile } = args;
+
+	if (file.status === "unchanged") {
+		if (isLoadingFullFile && fullFileContent === undefined) {
+			return <div className={styles.empty}>Loading file…</div>;
+		}
+		if (args.fullFileError !== null) {
+			return (
+				<div className={styles.reviewabilityNotice} role="alert">
+					<span className={styles.loadError}>{args.fullFileError}</span>
+				</div>
+			);
+		}
+		if (fullFileContent?.kind === "binary") {
+			return (
+				<div
+					className={styles.reviewabilityNotice}
+					data-testid="binary-file-notice"
+				>
+					Binary file — not reviewable.
+				</div>
+			);
+		}
+		if (fullFileContent?.kind === "too-large") {
+			return (
+				<div
+					className={styles.reviewabilityNotice}
+					data-testid="collapsed-file-notice"
+				>
+					<span>Large file collapsed by default.</span>
+					<button
+						type="button"
+						className={styles.loadAnywayButton}
+						disabled={isLoadingFullFile}
+						onClick={args.onForceLoadFile}
+					>
+						{isLoadingFullFile ? "Loading…" : "Load anyway"}
+					</button>
+				</div>
+			);
+		}
+		if (fullFileContent?.kind === "missing") {
+			return <div className={styles.empty}>File not found in snapshot.</div>;
+		}
+	} else {
+		if (file.reviewable.kind === "binary") {
+			return (
 				<div
 					className={styles.reviewabilityNotice}
 					data-testid="binary-file-notice"
 				>
 					Binary file — changed, not reviewable.
 				</div>
-			) : file.reviewable.kind === "collapsed" ? (
+			);
+		}
+		if (file.reviewable.kind === "collapsed") {
+			return (
 				<div
 					className={styles.reviewabilityNotice}
 					data-testid="collapsed-file-notice"
@@ -294,140 +571,161 @@ export function DiffView({
 					<button
 						type="button"
 						className={styles.loadAnywayButton}
-						disabled={isLoadingCollapsed}
-						onClick={() => void onLoadAnyway?.(file.path)}
+						disabled={args.isLoadingCollapsed}
+						onClick={() => void args.onLoadAnyway?.(file.path)}
 					>
-						{isLoadingCollapsed ? "Loading…" : "Load anyway"}
+						{args.isLoadingCollapsed ? "Loading…" : "Load anyway"}
 					</button>
-					{loadCollapsedError !== null && (
+					{args.loadCollapsedError !== null && (
 						<span className={styles.loadError} role="alert">
-							{loadCollapsedError}
+							{args.loadCollapsedError}
 						</span>
 					)}
 				</div>
-			) : rows.length === 0 ? (
-				<div className={styles.empty}>
-					{file.submodule !== undefined
-						? file.submodule.summary
+			);
+		}
+	}
+
+	if (args.rows.length === 0) {
+		return (
+			<div className={styles.empty}>
+				{file.status !== "unchanged" && file.submodule !== undefined
+					? file.submodule.summary
+					: file.status === "unchanged"
+						? "Empty file."
 						: "No line changes to display."}
-				</div>
-			) : (
-				<div ref={scrollRef} className={styles.scroller}>
-					<div
-						className={styles.virtualInner}
-						style={{ height: `${virtualizer.getTotalSize()}px` }}
-					>
-						{virtualizer.getVirtualItems().map((virtualRow) => {
-							const row = rows[virtualRow.index];
-							if (row === undefined) {
-								return null;
-							}
-							return renderDiffRow({
-								row,
-								rowIndex: virtualRow.index,
-								offsetY: virtualRow.start,
-								measureRef: virtualizer.measureElement,
-								tokens,
-								file,
-								base,
-								selection,
-								onLineClick: handleLineClick,
-								onCreateThread: handleCreateThread,
-								onCancelComposer: () => setSelection(null),
-								onReply,
-								onEditComment,
-								onDeleteComment,
-								onSetPendingStatus,
-								onClearPendingStatus,
-								isBusy,
-								createError,
-							});
-						})}
-					</div>
-				</div>
-			)}
-		</section>
+			</div>
+		);
+	}
+
+	return (
+		<div ref={args.scrollRef} className={styles.scroller}>
+			<div
+				className={styles.virtualInner}
+				style={{ height: `${args.virtualizer.getTotalSize()}px` }}
+			>
+				{args.virtualizer.getVirtualItems().map((virtualRow) => {
+					const row = args.rows[virtualRow.index];
+					if (row === undefined) {
+						return null;
+					}
+					return renderDiffRow({
+						row,
+						rowIndex: virtualRow.index,
+						offsetY: virtualRow.start,
+						measureRef: args.virtualizer.measureElement,
+						tokens: args.tokens,
+						file: args.composerFile,
+						base: args.base,
+						selection: args.selection,
+						isLoadingFullFile,
+						onLineClick: args.onLineClick,
+						onExpandGap: args.onExpandGap,
+						onCreateThread: args.onCreateThread,
+						onCancelComposer: args.onCancelComposer,
+						onReply: args.onReply,
+						onEditComment: args.onEditComment,
+						onDeleteComment: args.onDeleteComment,
+						onSetPendingStatus: args.onSetPendingStatus,
+						onClearPendingStatus: args.onClearPendingStatus,
+						isBusy: args.isBusy,
+						createError: args.createError,
+					});
+				})}
+			</div>
+		</div>
 	);
 }
 
 /**
- * Collects all diff lines across hunks in display order and joins them for Shiki highlighting.
- */
-function collectDiffLines(hunks: readonly Hunk[]): {
-	diffLines: DiffLine[];
-	codeText: string;
-} {
-	const diffLines: DiffLine[] = [];
-	const codeLines: string[] = [];
-
-	for (const hunk of hunks) {
-		for (const line of hunk.lines) {
-			diffLines.push(line);
-			codeLines.push(line.text);
-		}
-	}
-
-	return { diffLines, codeText: codeLines.join("\n") };
-}
-
-/**
- * Flattens hunks into virtualized rows, inserting inline Threads beneath their anchored end line
- * and the inline `<Composer>` beneath the active selection's end line.
+ * Flattens display blocks into virtualized rows for either `"unified"` or `"split"` layout,
+ * inserting inline Threads beneath their anchored end line and `<Composer>` beneath the selection.
  */
 function buildVirtualRows(
-	hunks: readonly Hunk[],
+	blocks: readonly DisplayBlock[],
+	layout: DiffLayout,
 	threads: readonly DisplayLineThread[],
 	selection: LineSelection | null,
 ): { rows: DiffRow[]; unattachedThreads: DisplayLineThread[] } {
 	const rows: DiffRow[] = [];
 	const threadsByEndKey = groupThreadsByEndKey(threads);
 	const attachedIds = new Set<number>();
-	let codeIndex = 0;
 	let composerInserted = false;
 
-	for (let hunkIndex = 0; hunkIndex < hunks.length; hunkIndex += 1) {
-		const hunk = hunks[hunkIndex];
-		if (hunk === undefined) {
+	const appendInlineAttachments = (
+		oldNo: number | undefined,
+		newNo: number | undefined,
+	): void => {
+		for (const item of matchingThreadsForNumbers(
+			oldNo,
+			newNo,
+			threadsByEndKey,
+		)) {
+			if (!attachedIds.has(item.thread.id)) {
+				attachedIds.add(item.thread.id);
+				rows.push({
+					kind: "thread",
+					key: `thread-${item.thread.id}`,
+					item,
+				});
+			}
+		}
+
+		if (
+			!composerInserted &&
+			selection !== null &&
+			matchesSelectionEndNumbers(oldNo, newNo, selection)
+		) {
+			composerInserted = true;
+			rows.push({
+				kind: "composer",
+				key: `composer-${selection.side}-${selection.start}-${selection.end}`,
+				selection,
+			});
+		}
+	};
+
+	for (const block of blocks) {
+		if (block.kind === "gap") {
+			rows.push({
+				kind: "expand",
+				key: `expand-${block.gap.id}`,
+				gap: block.gap,
+			});
 			continue;
 		}
-		rows.push({
-			kind: "hunk-header",
-			key: `hunk-${hunkIndex}`,
-			text: formatHunkHeader(hunk),
-		});
-
-		for (const line of hunk.lines) {
-			const currentCodeIndex = codeIndex;
-			codeIndex += 1;
+		if (block.kind === "hunk-header") {
 			rows.push({
-				kind: "line",
-				key: `line-${currentCodeIndex}`,
-				codeIndex: currentCodeIndex,
-				line,
+				kind: "hunk-header",
+				key: block.key,
+				text: block.text,
 			});
+			continue;
+		}
 
-			for (const item of matchingThreadsForLine(line, threadsByEndKey)) {
-				if (!attachedIds.has(item.thread.id)) {
-					attachedIds.add(item.thread.id);
-					rows.push({
-						kind: "thread",
-						key: `thread-${item.thread.id}`,
-						item,
-					});
-				}
-			}
-
-			if (
-				!composerInserted &&
-				selection !== null &&
-				matchesSelectionEnd(line, selection)
-			) {
-				composerInserted = true;
+		if (layout === "unified") {
+			for (const entry of block.lines) {
 				rows.push({
-					kind: "composer",
-					key: `composer-${selection.side}-${selection.start}-${selection.end}`,
-					selection,
+					kind: "line",
+					key: `line-${entry.codeIndex}`,
+					codeIndex: entry.codeIndex,
+					line: entry.line,
 				});
+				appendInlineAttachments(entry.line.oldNo, entry.line.newNo);
+			}
+		} else {
+			const pairs = pairLinesForSplit(block.lines);
+			for (let pairIdx = 0; pairIdx < pairs.length; pairIdx += 1) {
+				const pair = pairs[pairIdx];
+				if (pair === undefined) {
+					continue;
+				}
+				rows.push({
+					kind: "split-line",
+					key: `split-${block.keyPrefix}-${pairIdx}`,
+					pair,
+				});
+				appendInlineAttachments(pair.left?.line.oldNo, pair.right?.line.newNo);
 			}
 		}
 	}
@@ -455,20 +753,21 @@ function groupThreadsByEndKey(
 	return map;
 }
 
-/** Returns all Line Threads whose `(side, end)` matches the given diff line. */
-function matchingThreadsForLine(
-	line: DiffLine,
+/** Returns all Line Threads whose `(side, end)` matches `(oldNo, newNo)`. */
+function matchingThreadsForNumbers(
+	oldNo: number | undefined,
+	newNo: number | undefined,
 	threadsByEndKey: Map<string, DisplayLineThread[]>,
 ): DisplayLineThread[] {
 	const matched: DisplayLineThread[] = [];
-	if (line.oldNo !== undefined) {
-		const baseMatches = threadsByEndKey.get(`base:${line.oldNo}`);
+	if (oldNo !== undefined) {
+		const baseMatches = threadsByEndKey.get(`base:${oldNo}`);
 		if (baseMatches !== undefined) {
 			matched.push(...baseMatches);
 		}
 	}
-	if (line.newNo !== undefined) {
-		const workMatches = threadsByEndKey.get(`work:${line.newNo}`);
+	if (newNo !== undefined) {
+		const workMatches = threadsByEndKey.get(`work:${newNo}`);
 		if (workMatches !== undefined) {
 			matched.push(...workMatches);
 		}
@@ -476,12 +775,13 @@ function matchingThreadsForLine(
 	return matched;
 }
 
-/** Returns true when `line` is the end line of `selection` on `selection.side`. */
-function matchesSelectionEnd(
-	line: DiffLine,
+/** Returns true when `(oldNo, newNo)` includes the end line of `selection` on `selection.side`. */
+function matchesSelectionEndNumbers(
+	oldNo: number | undefined,
+	newNo: number | undefined,
 	selection: LineSelection,
 ): boolean {
-	const lineNo = selection.side === "base" ? line.oldNo : line.newNo;
+	const lineNo = selection.side === "base" ? oldNo : newNo;
 	return lineNo === selection.end;
 }
 
@@ -496,7 +796,9 @@ function estimateRowHeight(row: DiffRow | undefined): number {
 		case "composer":
 			return COMPOSER_ROW_ESTIMATE_PX;
 		case "hunk-header":
+		case "expand":
 		case "line":
+		case "split-line":
 			return ROW_HEIGHT_PX;
 	}
 }
@@ -511,12 +813,6 @@ function formatCollapsedNotice(reason: CollapsedReason): string {
 		case "generated":
 			return "Generated file collapsed by default.";
 	}
-}
-
-/** Formats a unified diff hunk header (`@@ -oldStart,oldLines +newStart,newLines @@ header`). */
-function formatHunkHeader(hunk: Hunk): string {
-	const baseHeader = `@@ -${hunk.oldStart},${hunk.oldLines} +${hunk.newStart},${hunk.newLines} @@`;
-	return hunk.header.length > 0 ? `${baseHeader} ${hunk.header}` : baseHeader;
 }
 
 /** Formats a Thread's display anchor range as `"base L10"` or `"work L10–L12"`. */
@@ -536,7 +832,9 @@ type RenderRowArgs = {
 	readonly file: FileDiff;
 	readonly base: string;
 	readonly selection: LineSelection | null;
+	readonly isLoadingFullFile: boolean;
 	readonly onLineClick: (click: LineGutterClick) => void;
+	readonly onExpandGap: (gapId: string) => void;
 	readonly onCreateThread: (request: CreateThreadRequest) => Promise<void>;
 	readonly onCancelComposer: () => void;
 	readonly onReply: (threadId: number, body: string) => void | Promise<void>;
@@ -554,7 +852,7 @@ type RenderRowArgs = {
 	readonly createError: string | null;
 };
 
-/** Renders one virtualized row (hunk header, diff line, inline Thread, or Composer). */
+/** Renders one virtualized row (hunk header, expand gap, diff line, split pair, Thread, or Composer). */
 function renderDiffRow(args: RenderRowArgs) {
 	const { row, rowIndex, offsetY, measureRef } = args;
 
@@ -567,6 +865,28 @@ function renderDiffRow(args: RenderRowArgs) {
 				style={{ transform: `translateY(${offsetY}px)` }}
 			>
 				{row.text}
+			</div>
+		);
+	}
+
+	if (row.kind === "expand") {
+		return (
+			<div
+				key={row.key}
+				className={styles.expandRow}
+				data-row-kind="expand"
+				data-gap-id={row.gap.id}
+				style={{ transform: `translateY(${offsetY}px)` }}
+			>
+				<button
+					type="button"
+					className={styles.expandButton}
+					data-testid={`expand-gap-${row.gap.id}`}
+					disabled={args.isLoadingFullFile}
+					onClick={() => args.onExpandGap(row.gap.id)}
+				>
+					{args.isLoadingFullFile ? "Loading context…" : row.gap.label}
+				</button>
 			</div>
 		);
 	}
@@ -628,6 +948,17 @@ function renderDiffRow(args: RenderRowArgs) {
 		);
 	}
 
+	if (row.kind === "split-line") {
+		return renderSplitRow(
+			row.key,
+			row.pair,
+			offsetY,
+			args.tokens,
+			args.selection,
+			args.onLineClick,
+		);
+	}
+
 	const { line, codeIndex } = row;
 	const rowClass = getLineRowClass(line.kind);
 	const marker = getLineMarker(line.kind);
@@ -651,6 +982,105 @@ function renderDiffRow(args: RenderRowArgs) {
 				selection={args.selection}
 				onLineClick={args.onLineClick}
 			/>
+			<span className={styles.marker} data-testid="line-marker">
+				{marker}
+			</span>
+			<span className={styles.code}>
+				{lineTokens !== undefined ? renderTokens(lineTokens) : line.text}
+			</span>
+		</div>
+	);
+}
+
+/** Renders one side-by-side split row with independent Base (`left`) and work (`right`) cells. */
+function renderSplitRow(
+	key: string,
+	pair: SplitLinePair,
+	offsetY: number,
+	tokens: readonly TokenLine[] | null,
+	selection: LineSelection | null,
+	onLineClick: (click: LineGutterClick) => void,
+) {
+	return (
+		<div
+			key={key}
+			className={styles.splitRow}
+			data-row-kind="split-line"
+			data-old-line={pair.left?.line.oldNo ?? ""}
+			data-new-line={pair.right?.line.newNo ?? ""}
+			style={{ transform: `translateY(${offsetY}px)` }}
+		>
+			{renderSplitCell("base", pair.left, tokens, selection, onLineClick)}
+			{renderSplitCell("work", pair.right, tokens, selection, onLineClick)}
+		</div>
+	);
+}
+
+/** Renders one half (Base or working-tree) of a split diff row. */
+function renderSplitCell(
+	side: Side,
+	entry: IndexedDiffLine | null,
+	tokens: readonly TokenLine[] | null,
+	selection: LineSelection | null,
+	onLineClick: (click: LineGutterClick) => void,
+) {
+	if (entry === null) {
+		return (
+			<div
+				className={`${styles.splitPane} ${styles.splitEmpty}`}
+				data-split-side={side}
+			>
+				<span
+					className={styles.splitLineNumber}
+					data-testid={side === "base" ? "old-line-no" : "new-line-no"}
+				/>
+				<span className={styles.marker} />
+				<span className={styles.code} />
+			</div>
+		);
+	}
+
+	const { line, codeIndex } = entry;
+	const lineNo = side === "base" ? line.oldNo : line.newNo;
+	const rowClass = getLineRowClass(line.kind);
+	const marker = getLineMarker(line.kind);
+	const lineTokens = tokens?.[codeIndex];
+	const selected = isSideLineSelected(selection, side, lineNo);
+
+	const handleClick = (event: MouseEvent<HTMLButtonElement>): void => {
+		if (lineNo === undefined) {
+			return;
+		}
+		onLineClick({
+			side,
+			lineNo,
+			rowIndex: codeIndex,
+			shiftKey: event.shiftKey,
+		});
+	};
+
+	return (
+		<div
+			className={`${styles.splitPane} ${rowClass} ${selected ? styles.rowSelected : ""}`}
+			data-split-side={side}
+		>
+			{lineNo !== undefined ? (
+				<button
+					type="button"
+					className={`${styles.splitLineNumber} ${styles.splitLineButton} ${selected ? styles.splitLineSelected : ""}`}
+					data-testid={side === "base" ? "old-line-no" : "new-line-no"}
+					data-side={side}
+					aria-label={`Comment on ${side} line ${lineNo}`}
+					onClick={handleClick}
+				>
+					{lineNo}
+				</button>
+			) : (
+				<span
+					className={styles.splitLineNumber}
+					data-testid={side === "base" ? "old-line-no" : "new-line-no"}
+				/>
+			)}
 			<span className={styles.marker} data-testid="line-marker">
 				{marker}
 			</span>
