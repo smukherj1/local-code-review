@@ -1,0 +1,169 @@
+.card {
+	display: flex;
+	flex-direction: column;
+	background: var(--lcr-bg);
+	border: 1px solid var(--lcr-border);
+	border-radius: 6px;
+	font-family: var(--lcr-font-sans);
+	overflow: hidden;
+}
+
+.header {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 6px 10px;
+	background: var(--lcr-bg-subtle);
+	border-bottom: 1px solid var(--lcr-border);
+	font-size: 12px;
+}
+
+.threadId {
+	font-weight: 700;
+	font-family: var(--lcr-font-mono);
+}
+
+.rangeLabel {
+	font-family: var(--lcr-font-mono);
+	color: var(--lcr-fg-muted);
+}
+
+.statusBadge,
+.waitingBadge,
+.draftBadge {
+	padding: 1px 6px;
+	border-radius: 999px;
+	font-size: 11px;
+	font-weight: 600;
+}
+
+.statusBadge {
+	border: 1px solid var(--lcr-border);
+	background: var(--lcr-bg);
+	color: var(--lcr-fg-muted);
+	text-transform: uppercase;
+}
+
+.waitingBadge {
+	background: var(--lcr-accent-subtle);
+	color: var(--lcr-accent);
+}
+
+.draftBadge {
+	border: 1px solid var(--lcr-accent);
+	color: var(--lcr-accent);
+}
+
+.comments {
+	display: flex;
+	flex-direction: column;
+}
+
+.comment {
+	padding: 10px 12px;
+	border-bottom: 1px solid var(--lcr-border);
+}
+
+.commentMeta {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin-bottom: 4px;
+	font-size: 12px;
+}
+
+.author {
+	font-weight: 600;
+}
+
+.commentActions {
+	margin-left: auto;
+	display: flex;
+	gap: 8px;
+}
+
+.linkButton,
+.deleteButton {
+	border: none;
+	background: transparent;
+	padding: 0;
+	font-size: 12px;
+	cursor: pointer;
+}
+
+.linkButton {
+	color: var(--lcr-accent);
+}
+
+.deleteButton {
+	color: var(--lcr-del-fg);
+}
+
+.linkButton:disabled,
+.deleteButton:disabled {
+	opacity: 0.5;
+	cursor: default;
+}
+
+.editForm,
+.replyForm {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.replyForm {
+	padding: 8px 12px;
+	background: var(--lcr-bg-subtle);
+}
+
+.textarea {
+	width: 100%;
+	padding: 6px 8px;
+	border: 1px solid var(--lcr-border);
+	border-radius: 6px;
+	background: var(--lcr-bg);
+	color: var(--lcr-fg);
+	font-family: var(--lcr-font-sans);
+	font-size: 13px;
+	line-height: 1.45;
+	resize: vertical;
+}
+
+.textarea:focus {
+	outline: 2px solid var(--lcr-accent);
+	outline-offset: -1px;
+}
+
+.formActions {
+	display: flex;
+	justify-content: flex-end;
+	gap: 6px;
+}
+
+.secondaryButton,
+.primaryButton {
+	padding: 3px 10px;
+	border-radius: 6px;
+	font-size: 12px;
+	font-weight: 500;
+	cursor: pointer;
+}
+
+.secondaryButton {
+	border: 1px solid var(--lcr-border);
+	background: var(--lcr-bg);
+	color: var(--lcr-fg);
+}
+
+.primaryButton {
+	border: 1px solid var(--lcr-accent);
+	background: var(--lcr-accent);
+	color: #ffffff;
+}
+
+.secondaryButton:disabled,
+.primaryButton:disabled {
+	opacity: 0.55;
+	cursor: default;
+}

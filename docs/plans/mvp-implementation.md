@@ -282,7 +282,7 @@ Mark each sub-milestone's status line `[x]` when it is done. Delete this file on
 
 ## M9: UI — Threads, Drafts, Submit and live updates (first end-to-end slice)
 
-- [ ] Status
+- [x] Status
 
 **APIs** (`src/ui`)
 - `<LineGutter>`: click a line, or shift-click to select a range on a single side, to open a `<Composer>`. The composer sends the T3 snapshot and context from the loaded diff.

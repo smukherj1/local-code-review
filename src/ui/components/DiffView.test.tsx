@@ -8,6 +8,35 @@ vi.mock("../api/index.js", () => ({
 	useDiff: vi.fn(),
 	useReviewState: vi.fn(),
 	useFile: vi.fn(),
+	useCreateThread: vi.fn(() => ({
+		mutateAsync: vi.fn(),
+		isPending: false,
+		error: null,
+	})),
+	useAddComment: vi.fn(() => ({
+		mutateAsync: vi.fn(),
+		isPending: false,
+		error: null,
+	})),
+	useEditComment: vi.fn(() => ({
+		mutateAsync: vi.fn(),
+		isPending: false,
+		error: null,
+	})),
+	useDeleteComment: vi.fn(() => ({
+		mutateAsync: vi.fn(),
+		isPending: false,
+		error: null,
+	})),
+	useSubmitReview: vi.fn(() => ({
+		mutateAsync: vi.fn(),
+		isPending: false,
+		error: null,
+	})),
+}));
+
+vi.mock("../events/index.js", () => ({
+	useUiEvents: vi.fn(),
 }));
 
 const mockedUseDiff = vi.mocked(api.useDiff);

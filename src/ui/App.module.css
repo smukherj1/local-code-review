@@ -21,6 +21,12 @@
 	letter-spacing: -0.01em;
 }
 
+.topbarActions {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+}
+
 .reloadButton {
 	padding: 4px 12px;
 	border: 1px solid var(--lcr-border);

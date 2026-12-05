@@ -70,6 +70,33 @@
 	background: var(--lcr-del-bg);
 }
 
+.rowSelected {
+	box-shadow: inset 3px 0 0 var(--lcr-accent);
+}
+
+.inlineRow {
+	position: absolute;
+	top: 0;
+	left: 0;
+	width: 100%;
+	padding: 8px 16px 8px 126px;
+	background: var(--lcr-bg);
+	border-top: 1px solid var(--lcr-border);
+	border-bottom: 1px solid var(--lcr-border);
+	white-space: normal;
+	font-family: var(--lcr-font-sans);
+	line-height: 1.5;
+}
+
+.unattachedThreads {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 10px 16px;
+	border-bottom: 1px solid var(--lcr-border);
+	background: var(--lcr-bg-subtle);
+}
+
 .hunkHeader {
 	position: absolute;
 	top: 0;

@@ -1,0 +1,29 @@
+.cell {
+	display: block;
+	width: 100%;
+	height: 22px;
+	padding: 0 8px;
+	border: none;
+	background: transparent;
+	text-align: right;
+	font-family: inherit;
+	font-size: inherit;
+	line-height: 22px;
+	color: var(--lcr-fg-muted);
+	user-select: none;
+}
+
+.clickable {
+	cursor: pointer;
+}
+
+.clickable:hover {
+	color: var(--lcr-accent);
+	text-decoration: underline;
+}
+
+.selected {
+	background: var(--lcr-accent-subtle);
+	color: var(--lcr-accent);
+	font-weight: 600;
+}

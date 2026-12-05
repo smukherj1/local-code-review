@@ -1,0 +1,48 @@
+.markdown {
+	font-size: 13.5px;
+	line-height: 1.5;
+	word-break: break-word;
+}
+
+.markdown p {
+	margin: 0 0 8px;
+}
+
+.markdown p:last-child {
+	margin-bottom: 0;
+}
+
+.markdown code {
+	font-family: var(--lcr-font-mono);
+	font-size: 12px;
+	padding: 1px 4px;
+	border-radius: 4px;
+	background: var(--lcr-bg-subtle);
+	border: 1px solid var(--lcr-border);
+}
+
+.markdown pre {
+	margin: 6px 0;
+	padding: 8px 10px;
+	overflow: auto;
+	border-radius: 6px;
+	background: var(--lcr-bg-subtle);
+	border: 1px solid var(--lcr-border);
+}
+
+.markdown pre code {
+	padding: 0;
+	border: none;
+	background: transparent;
+}
+
+.markdown a {
+	color: var(--lcr-accent);
+	text-decoration: underline;
+}
+
+.markdown ul,
+.markdown ol {
+	margin: 4px 0 8px;
+	padding-left: 20px;
+}

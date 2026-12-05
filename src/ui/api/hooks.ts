@@ -1,11 +1,31 @@
-import { type UseQueryResult, useQuery } from "@tanstack/react-query";
+import {
+	type UseMutationResult,
+	type UseQueryResult,
+	useMutation,
+	useQuery,
+	useQueryClient,
+} from "@tanstack/react-query";
 import type {
+	CommentDto,
+	CreateThreadRequest,
+	DeleteCommentResponse,
 	DiffResponse,
 	FileContentResponse,
 	ReviewerStateResponse,
 	Side,
+	SubmitResponse,
+	ThreadDto,
 } from "../../shared/index.js";
-import { fetchDiff, fetchFile, fetchReviewState } from "./client.js";
+import {
+	addComment,
+	createThread,
+	deleteComment,
+	editComment,
+	fetchDiff,
+	fetchFile,
+	fetchReviewState,
+	submitReview,
+} from "./client.js";
 
 /**
  * TanStack Query cache keys for all Reviewer API queries.
@@ -88,5 +108,138 @@ export function useFile(
 		refetchOnWindowFocus: false,
 		refetchOnReconnect: false,
 		retry: false,
+	});
+}
+
+/** Input variables for `useAddComment`. */
+export type AddCommentVariables = {
+	/** Numeric sequence identifier of the target Thread. */
+	readonly threadId: number;
+	/** Markdown body of the Draft reply Comment. */
+	readonly body: string;
+};
+
+/** Input variables for `useEditComment`. */
+export type EditCommentVariables = {
+	/** ULID of the Draft Comment to edit. */
+	readonly commentId: string;
+	/** Replacement Markdown body. */
+	readonly body: string;
+};
+
+/**
+ * Mutation hook for creating a Line or Workspace Thread (`POST ui/threads`).
+ *
+ * Invalidates the Review state query after a successful commit.
+ *
+ * @returns TanStack Mutation result resolving to the created `ThreadDto`.
+ */
+export function useCreateThread(): UseMutationResult<
+	ThreadDto,
+	Error,
+	CreateThreadRequest
+> {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: (request: CreateThreadRequest) => createThread(request),
+		onSuccess: () => {
+			void queryClient.invalidateQueries({
+				queryKey: UI_QUERY_KEYS.reviewState,
+			});
+		},
+	});
+}
+
+/**
+ * Mutation hook for adding a Reviewer Draft reply (`POST ui/threads/:id/comments`).
+ *
+ * Invalidates the Review state query after a successful commit.
+ *
+ * @returns TanStack Mutation result resolving to the created `CommentDto`.
+ */
+export function useAddComment(): UseMutationResult<
+	CommentDto,
+	Error,
+	AddCommentVariables
+> {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: ({ threadId, body }: AddCommentVariables) =>
+			addComment(threadId, { body }),
+		onSuccess: () => {
+			void queryClient.invalidateQueries({
+				queryKey: UI_QUERY_KEYS.reviewState,
+			});
+		},
+	});
+}
+
+/**
+ * Mutation hook for editing a Reviewer Draft Comment (`PATCH ui/comments/:id`).
+ *
+ * Invalidates the Review state query after a successful commit.
+ *
+ * @returns TanStack Mutation result resolving to the updated `CommentDto`.
+ */
+export function useEditComment(): UseMutationResult<
+	CommentDto,
+	Error,
+	EditCommentVariables
+> {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: ({ commentId, body }: EditCommentVariables) =>
+			editComment(commentId, { body }),
+		onSuccess: () => {
+			void queryClient.invalidateQueries({
+				queryKey: UI_QUERY_KEYS.reviewState,
+			});
+		},
+	});
+}
+
+/**
+ * Mutation hook for deleting a Reviewer Draft Comment (`DELETE ui/comments/:id`).
+ *
+ * Invalidates the Review state query after a successful commit.
+ *
+ * @returns TanStack Mutation result resolving to `DeleteCommentResponse`.
+ */
+export function useDeleteComment(): UseMutationResult<
+	DeleteCommentResponse,
+	Error,
+	string
+> {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: (commentId: string) => deleteComment(commentId),
+		onSuccess: () => {
+			void queryClient.invalidateQueries({
+				queryKey: UI_QUERY_KEYS.reviewState,
+			});
+		},
+	});
+}
+
+/**
+ * Mutation hook for submitting all Reviewer Drafts and pending status changes (`POST ui/submit`).
+ *
+ * Invalidates the Review state query after a successful commit.
+ *
+ * @returns TanStack Mutation result resolving to `SubmitResponse`.
+ */
+export function useSubmitReview(): UseMutationResult<
+	SubmitResponse,
+	Error,
+	void
+> {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: () => submitReview(),
+		onSuccess: () => {
+			void queryClient.invalidateQueries({
+				queryKey: UI_QUERY_KEYS.reviewState,
+			});
+		},
 	});
 }

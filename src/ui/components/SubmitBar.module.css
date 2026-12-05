@@ -1,0 +1,26 @@
+.bar {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+}
+
+.count {
+	font-size: 13px;
+	color: var(--lcr-fg-muted);
+}
+
+.submitButton {
+	padding: 4px 14px;
+	border: 1px solid var(--lcr-accent);
+	border-radius: 6px;
+	background: var(--lcr-accent);
+	color: #ffffff;
+	font-size: 13px;
+	font-weight: 600;
+	cursor: pointer;
+}
+
+.submitButton:disabled {
+	opacity: 0.5;
+	cursor: default;
+}

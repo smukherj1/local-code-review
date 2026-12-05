@@ -1,0 +1,80 @@
+.composer {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 10px 12px;
+	background: var(--lcr-bg-subtle);
+	border: 1px solid var(--lcr-border);
+	border-radius: 6px;
+	font-family: var(--lcr-font-sans);
+}
+
+.header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	font-size: 12px;
+	color: var(--lcr-fg-muted);
+}
+
+.targetLabel {
+	font-weight: 600;
+	font-family: var(--lcr-font-mono);
+}
+
+.textarea {
+	width: 100%;
+	min-height: 68px;
+	padding: 8px 10px;
+	border: 1px solid var(--lcr-border);
+	border-radius: 6px;
+	background: var(--lcr-bg);
+	color: var(--lcr-fg);
+	font-family: var(--lcr-font-sans);
+	font-size: 13.5px;
+	line-height: 1.45;
+	resize: vertical;
+}
+
+.textarea:focus {
+	outline: 2px solid var(--lcr-accent);
+	outline-offset: -1px;
+}
+
+.error {
+	font-size: 12px;
+	color: var(--lcr-del-fg);
+}
+
+.actions {
+	display: flex;
+	justify-content: flex-end;
+	gap: 8px;
+}
+
+.cancelButton,
+.submitButton {
+	padding: 4px 12px;
+	border-radius: 6px;
+	font-size: 13px;
+	font-weight: 500;
+	cursor: pointer;
+}
+
+.cancelButton {
+	border: 1px solid var(--lcr-border);
+	background: var(--lcr-bg);
+	color: var(--lcr-fg);
+}
+
+.submitButton {
+	border: 1px solid var(--lcr-accent);
+	background: var(--lcr-accent);
+	color: #ffffff;
+}
+
+.cancelButton:disabled,
+.submitButton:disabled {
+	opacity: 0.55;
+	cursor: default;
+}

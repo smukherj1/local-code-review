@@ -1,11 +1,18 @@
 import {
+	type AddCommentRequest,
 	API_PREFIX,
+	type CommentDto,
+	type CreateThreadRequest,
+	type DeleteCommentResponse,
 	type DiffResponse,
+	type EditCommentRequest,
 	ErrorBody,
 	type ErrorCode,
 	type FileContentResponse,
 	type ReviewerStateResponse,
 	type Side,
+	type SubmitResponse,
+	type ThreadDto,
 } from "../../shared/index.js";
 
 /** Base path for all cookie-authenticated Reviewer HTTP routes. */
@@ -51,10 +58,11 @@ export class UiApiError extends Error {
 export function fetchReviewState(
 	signal?: AbortSignal,
 ): Promise<ReviewerStateResponse> {
-	return fetchUiJson<ReviewerStateResponse>(
+	return requestUiJson<ReviewerStateResponse>(
 		`${UI_API_PREFIX}/state`,
+		"GET",
 		"load review state",
-		signal,
+		{ signal },
 	);
 }
 
@@ -66,10 +74,11 @@ export function fetchReviewState(
  * @throws {UiApiError} When the network request fails or the server returns a non-2xx status.
  */
 export function fetchDiff(signal?: AbortSignal): Promise<DiffResponse> {
-	return fetchUiJson<DiffResponse>(
+	return requestUiJson<DiffResponse>(
 		`${UI_API_PREFIX}/diff`,
+		"GET",
 		"load diff",
-		signal,
+		{ signal },
 	);
 }
 
@@ -90,28 +99,127 @@ export function fetchFile(
 	signal?: AbortSignal,
 ): Promise<FileContentResponse> {
 	const params = new URLSearchParams({ snapshot, path, side });
-	return fetchUiJson<FileContentResponse>(
+	return requestUiJson<FileContentResponse>(
 		`${UI_API_PREFIX}/file?${params.toString()}`,
+		"GET",
 		`load file "${path}" (${side})`,
-		signal,
+		{ signal },
 	);
 }
 
 /**
- * Executes a same-origin JSON `GET` request against a `ui/*` endpoint and decodes errors.
+ * Creates a new Line or Workspace Thread with an opening Draft Comment (`POST ui/threads`).
+ *
+ * @param request - Line or Workspace Thread creation payload.
+ * @returns The newly created `ThreadDto`.
+ * @throws {UiApiError} When the request fails or the server rejects it (e.g. `base-missing`).
  */
-async function fetchUiJson<T>(
+export function createThread(request: CreateThreadRequest): Promise<ThreadDto> {
+	return requestUiJson<ThreadDto>(
+		`${UI_API_PREFIX}/threads`,
+		"POST",
+		"create thread",
+		{ body: request },
+	);
+}
+
+/**
+ * Adds a Reviewer Draft reply Comment to an existing Thread (`POST ui/threads/:id/comments`).
+ *
+ * @param threadId - Numeric sequence identifier of the target Thread.
+ * @param request - Markdown body for the Draft reply.
+ * @returns The newly created `CommentDto`.
+ * @throws {UiApiError} When the request fails or the Thread does not exist.
+ */
+export function addComment(
+	threadId: number,
+	request: AddCommentRequest,
+): Promise<CommentDto> {
+	return requestUiJson<CommentDto>(
+		`${UI_API_PREFIX}/threads/${threadId}/comments`,
+		"POST",
+		`reply to thread #${threadId}`,
+		{ body: request },
+	);
+}
+
+/**
+ * Edits an unsubmitted Reviewer Draft Comment (`PATCH ui/comments/:id`).
+ *
+ * @param commentId - ULID of the Draft Comment to edit.
+ * @param request - Replacement Markdown body.
+ * @returns The updated `CommentDto`.
+ * @throws {UiApiError} When the Comment is not found or is already submitted (`invalid-state`).
+ */
+export function editComment(
+	commentId: string,
+	request: EditCommentRequest,
+): Promise<CommentDto> {
+	return requestUiJson<CommentDto>(
+		`${UI_API_PREFIX}/comments/${encodeURIComponent(commentId)}`,
+		"PATCH",
+		"edit draft comment",
+		{ body: request },
+	);
+}
+
+/**
+ * Deletes an unsubmitted Reviewer Draft Comment (`DELETE ui/comments/:id`).
+ *
+ * May also delete the Thread or discard an unsubmitted Review per R2 lifecycle rules.
+ *
+ * @param commentId - ULID of the Draft Comment to delete.
+ * @returns Deletion outcome (`delete-comment`, `delete-thread`, or `discard-review`).
+ * @throws {UiApiError} When the Comment is not found or is already submitted (`invalid-state`).
+ */
+export function deleteComment(
+	commentId: string,
+): Promise<DeleteCommentResponse> {
+	return requestUiJson<DeleteCommentResponse>(
+		`${UI_API_PREFIX}/comments/${encodeURIComponent(commentId)}`,
+		"DELETE",
+		"delete draft comment",
+	);
+}
+
+/**
+ * Submits all pending Reviewer Drafts and pending status changes (`POST ui/submit`).
+ *
+ * @returns Summary of the committed Submission batch.
+ * @throws {UiApiError} When no active Review exists or the request fails.
+ */
+export function submitReview(): Promise<SubmitResponse> {
+	return requestUiJson<SubmitResponse>(
+		`${UI_API_PREFIX}/submit`,
+		"POST",
+		"submit review",
+	);
+}
+
+/**
+ * Executes a same-origin JSON request against a `ui/*` endpoint and decodes errors.
+ */
+async function requestUiJson<T>(
 	url: string,
+	method: "GET" | "POST" | "PATCH" | "DELETE",
 	action: string,
-	signal?: AbortSignal,
+	options?: { readonly body?: unknown; readonly signal?: AbortSignal },
 ): Promise<T> {
+	const headers: Record<string, string> = { Accept: "application/json" };
+	let serializedBody: string | undefined;
+	if (options?.body !== undefined) {
+		headers["Content-Type"] = "application/json";
+		serializedBody = JSON.stringify(options.body);
+	}
+
 	let response: Response;
 	try {
 		response = await fetch(url, {
-			method: "GET",
+			method,
 			credentials: "same-origin",
-			headers: { Accept: "application/json" },
-			signal,
+			headers,
+			body: serializedBody,
+			signal: options?.signal,
 		});
 	} catch (cause) {
 		throw new UiApiError(`Failed to ${action}: network error.`, 0, null, {
