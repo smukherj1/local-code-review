@@ -1,5 +1,9 @@
 import { useState } from "react";
-import type { CreateThreadRequest, ThreadDto } from "../../shared/index.js";
+import type {
+	CreateThreadRequest,
+	PendingStatusChange,
+	ThreadDto,
+} from "../../shared/index.js";
 import { Composer } from "./Composer.js";
 import { ThreadCard } from "./ThreadCard.js";
 import styles from "./WorkspaceThreads.module.css";
@@ -23,6 +27,13 @@ export type WorkspaceThreadsProps = {
 	) => void | Promise<void>;
 	/** Deletes a Draft Comment on a Workspace Thread. */
 	readonly onDeleteComment: (commentId: string) => void | Promise<void>;
+	/** Drafts a pending `"resolve"` or `"reopen"` status change on a Workspace Thread. */
+	readonly onSetPendingStatus?: (
+		threadId: number,
+		change: PendingStatusChange,
+	) => void | Promise<void>;
+	/** Undoes a drafted pending status change on a Workspace Thread. */
+	readonly onClearPendingStatus?: (threadId: number) => void | Promise<void>;
 	/** Disables mutation controls while a request is in flight. */
 	readonly isBusy?: boolean;
 };
@@ -39,6 +50,8 @@ export function WorkspaceThreads({
 	onReply,
 	onEditComment,
 	onDeleteComment,
+	onSetPendingStatus,
+	onClearPendingStatus,
 	isBusy = false,
 }: WorkspaceThreadsProps) {
 	const [isComposing, setIsComposing] = useState(false);
@@ -86,6 +99,8 @@ export function WorkspaceThreads({
 							onReply={onReply}
 							onEditComment={onEditComment}
 							onDeleteComment={onDeleteComment}
+							onSetPendingStatus={onSetPendingStatus}
+							onClearPendingStatus={onClearPendingStatus}
 							isBusy={isBusy}
 						/>
 					))}

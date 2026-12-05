@@ -231,4 +231,132 @@ describe("end-to-end review flow with Playwright [e2e]", () => {
 			await rm(watchXdg, { recursive: true, force: true });
 		}
 	});
+
+	it("shows agent resolution with label live, submits a drafted Reviewer resolve, and completes the Review", async () => {
+		// Setup: a temp repo with a modified file and a running server from the packed tarball.
+		// Action:
+		//   1. Open tokenised URL, create Threads #1 and #2, and Submit.
+		//   2. Agent resolves #1 with `--as claude-code` and a closing Comment.
+		//   3. Verify browser shows #1 Resolved with "claude-code".
+		//   4. Reviewer drafts a resolve on #2, verifies "Will resolve on Submit", clicks Submit.
+		//   5. Reviewer clicks Complete Review.
+		// Expect: #2 becomes Resolved, Complete Review succeeds, and the UI shows "No active review".
+		const statusRepo = await makeRepo({
+			commits: [
+				{
+					message: "initial commit",
+					files: {
+						"src/math.ts":
+							"export function mul(a: number, b: number) {\n  return a * b;\n}\n",
+					},
+				},
+			],
+		});
+		const statusXdg = await mkdtemp(path.join(tmpdir(), "lcr-e2e-status-xdg-"));
+		const env = { ...process.env, XDG_DATA_HOME: statusXdg };
+		let statusServer: ServerProcess | undefined;
+
+		try {
+			await writeFile(
+				path.join(statusRepo.dir, "src/math.ts"),
+				"export function mul(a: number, b: number) {\n  const product = a * b;\n  return product;\n}\n",
+			);
+
+			statusServer = await startServerProcess(installed.binPath, {
+				cwd: statusRepo.dir,
+				env,
+			});
+
+			const context = await browser.newContext();
+			const page = await context.newPage();
+
+			try {
+				await page.goto(statusServer.url);
+				await page.waitForSelector('[data-testid="new-line-no"]');
+
+				// 1. Create Line Thread #1 on work line 2 and Workspace Thread #2, then Submit.
+				await page
+					.getByRole("button", { name: "Comment on work line 2" })
+					.click();
+				await page.getByLabel("Comment body").fill("Rename product variable.");
+				await page.getByRole("button", { name: "Add Draft" }).click();
+				await page.getByText("Rename product variable.").waitFor();
+
+				await page
+					.getByRole("button", { name: "New Workspace Thread" })
+					.click();
+				await page.getByLabel("Comment body").fill("Check formatting overall.");
+				await page.getByRole("button", { name: "Add Draft" }).click();
+				await page.getByText("Check formatting overall.").waitFor();
+
+				await page.getByRole("button", { name: "Submit" }).click();
+				await expect
+					.poll(() => page.getByTestId("draft-count").textContent())
+					.toBe("0 drafts");
+
+				// 2. Agent resolves Thread #1 with `--as claude-code`.
+				const resolveCli = await runCliProcess(
+					installed.binPath,
+					[
+						"agent",
+						"resolve",
+						"1",
+						"--as",
+						"claude-code",
+						"-m",
+						"Renamed to result.",
+					],
+					{ cwd: statusRepo.dir, env },
+				);
+				expect(resolveCli.exitCode).toBe(0);
+
+				// 3. Browser updates live to show #1 Resolved with "claude-code".
+				const thread1Card = page.getByTestId("thread-card-1");
+				await expect
+					.poll(() => thread1Card.getByTestId("resolved-meta").textContent(), {
+						timeout: 5_000,
+					})
+					.toContain("Resolved by claude-code");
+
+				// 4. Reviewer drafts a resolve on Thread #2, then Submits.
+				const thread2Card = page.getByTestId("thread-card-2");
+				await thread2Card
+					.getByRole("button", { name: "Resolve", exact: true })
+					.click();
+				await expect
+					.poll(
+						() => thread2Card.getByTestId("pending-status-bar").textContent(),
+						{ timeout: 5_000 },
+					)
+					.toContain("Will resolve on Submit");
+
+				await page.getByRole("button", { name: "Submit" }).click();
+				await expect
+					.poll(() => thread2Card.getByTestId("resolved-meta").textContent(), {
+						timeout: 5_000,
+					})
+					.toContain("Resolved by Reviewer");
+
+				// 5. Reviewer clicks Complete Review; UI shows no Review is active.
+				await page.getByRole("button", { name: "Complete Review" }).click();
+				await expect
+					.poll(() => page.getByTestId("review-status").textContent(), {
+						timeout: 5_000,
+					})
+					.toBe("No active review");
+			} finally {
+				await context.close();
+			}
+		} finally {
+			if (statusServer !== undefined) {
+				await runCliProcess(installed.binPath, ["server", "stop"], {
+					cwd: statusRepo.dir,
+					env,
+				}).catch(() => undefined);
+				await statusServer.exited.catch(() => undefined);
+			}
+			await statusRepo.cleanup();
+			await rm(statusXdg, { recursive: true, force: true });
+		}
+	});
 });

@@ -1,19 +1,25 @@
 import { useEffect, useMemo, useState } from "react";
 import type {
 	CreateThreadRequest,
+	PendingStatusChange,
 	ThreadDto,
 	ThreadPosition,
 } from "../shared/index.js";
 import styles from "./App.module.css";
 import {
+	UiApiError,
 	useAddComment,
+	useClearPendingStatus,
+	useCompleteReview,
 	useCreateThread,
 	useDeleteComment,
 	useDiff,
 	useEditComment,
 	useReviewState,
+	useSetPendingStatus,
 	useSubmitReview,
 } from "./api/index.js";
+import { CompleteReviewDialog } from "./components/CompleteReviewDialog.js";
 import { DiffView, type DisplayLineThread } from "./components/DiffView.js";
 import { FileSidebar } from "./components/FileSidebar.js";
 import { ReloadBanner } from "./components/ReloadBanner.js";
@@ -40,9 +46,17 @@ export function App() {
 	const addCommentMutation = useAddComment();
 	const editCommentMutation = useEditComment();
 	const deleteCommentMutation = useDeleteComment();
+	const setPendingStatusMutation = useSetPendingStatus();
+	const clearPendingStatusMutation = useClearPendingStatus();
 	const submitMutation = useSubmitReview();
+	const completeReviewMutation = useCompleteReview();
 
 	const [selectedPath, setSelectedPath] = useState<string | null>(null);
+	const [completeDialog, setCompleteDialog] = useState<{
+		readonly openThreadIds: readonly number[];
+		readonly draftCount: number;
+	} | null>(null);
+	const [completeError, setCompleteError] = useState<string | null>(null);
 
 	const waitingOnReviewer = reviewStateQuery.data?.waitingOnReviewer ?? 0;
 	useEffect(() => {
@@ -90,7 +104,9 @@ export function App() {
 		createThreadMutation.isPending ||
 		addCommentMutation.isPending ||
 		editCommentMutation.isPending ||
-		deleteCommentMutation.isPending;
+		deleteCommentMutation.isPending ||
+		setPendingStatusMutation.isPending ||
+		clearPendingStatusMutation.isPending;
 
 	const createError =
 		createThreadMutation.error instanceof Error
@@ -118,9 +134,58 @@ export function App() {
 		await deleteCommentMutation.mutateAsync(commentId);
 	};
 
+	const handleSetPendingStatus = async (
+		threadId: number,
+		change: PendingStatusChange,
+	): Promise<void> => {
+		await setPendingStatusMutation.mutateAsync({ threadId, change });
+	};
+
+	const handleClearPendingStatus = async (threadId: number): Promise<void> => {
+		await clearPendingStatusMutation.mutateAsync(threadId);
+	};
+
 	const handleSubmit = async (): Promise<void> => {
 		await submitMutation.mutateAsync();
 	};
+
+	const handleCompleteReview = async (): Promise<void> => {
+		setCompleteError(null);
+		try {
+			await completeReviewMutation.mutateAsync({ confirm: false });
+			setCompleteDialog(null);
+		} catch (error) {
+			if (error instanceof UiApiError && error.code === "open-threads") {
+				setCompleteDialog({
+					openThreadIds: error.openThreadIds ?? [],
+					draftCount: error.draftCount ?? 0,
+				});
+				return;
+			}
+			setCompleteError(
+				error instanceof Error ? error.message : "Failed to complete review.",
+			);
+		}
+	};
+
+	const handleConfirmCompleteReview = async (): Promise<void> => {
+		setCompleteError(null);
+		try {
+			await completeReviewMutation.mutateAsync({ confirm: true });
+			setCompleteDialog(null);
+		} catch (error) {
+			setCompleteError(
+				error instanceof Error ? error.message : "Failed to complete review.",
+			);
+		}
+	};
+
+	const hasActiveReview =
+		reviewStateQuery.data !== undefined &&
+		reviewStateQuery.data.review !== null;
+	const showNoActiveReview =
+		reviewStateQuery.data !== undefined &&
+		reviewStateQuery.data.review === null;
 
 	const handleReload = (): void => {
 		// Clear the banner flag before starting the refetch so any disk-changed event
@@ -132,13 +197,32 @@ export function App() {
 	return (
 		<div className={styles.shell}>
 			<header className={styles.topbar}>
-				<span className={styles.brand}>lcr</span>
+				<div className={styles.brandGroup}>
+					<span className={styles.brand}>lcr</span>
+					{showNoActiveReview && (
+						<span className={styles.reviewStatus} data-testid="review-status">
+							No active review
+						</span>
+					)}
+				</div>
 				<div className={styles.topbarActions}>
 					<SubmitBar
 						draftCount={draftCount}
 						onSubmit={handleSubmit}
 						isSubmitting={submitMutation.isPending}
 					/>
+					{hasActiveReview && (
+						<button
+							type="button"
+							className={styles.completeButton}
+							disabled={completeReviewMutation.isPending}
+							onClick={() => void handleCompleteReview()}
+						>
+							{completeReviewMutation.isPending
+								? "Completing…"
+								: "Complete Review"}
+						</button>
+					)}
 					<button
 						type="button"
 						className={styles.reloadButton}
@@ -171,6 +255,8 @@ export function App() {
 						onReply={handleReply}
 						onEditComment={handleEditComment}
 						onDeleteComment={handleDeleteComment}
+						onSetPendingStatus={handleSetPendingStatus}
+						onClearPendingStatus={handleClearPendingStatus}
 						isBusy={isThreadMutationBusy}
 					/>
 
@@ -196,12 +282,27 @@ export function App() {
 							onReply={handleReply}
 							onEditComment={handleEditComment}
 							onDeleteComment={handleDeleteComment}
+							onSetPendingStatus={handleSetPendingStatus}
+							onClearPendingStatus={handleClearPendingStatus}
 							isBusy={isThreadMutationBusy}
 							createError={createError}
 						/>
 					)}
 				</main>
 			</div>
+
+			<CompleteReviewDialog
+				open={completeDialog !== null}
+				openThreadIds={completeDialog?.openThreadIds ?? []}
+				draftCount={completeDialog?.draftCount ?? 0}
+				isCompleting={completeReviewMutation.isPending}
+				error={completeError}
+				onConfirm={handleConfirmCompleteReview}
+				onCancel={() => {
+					setCompleteDialog(null);
+					setCompleteError(null);
+				}}
+			/>
 		</div>
 	);
 }

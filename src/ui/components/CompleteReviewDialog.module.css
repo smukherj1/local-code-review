@@ -1,0 +1,111 @@
+.backdrop {
+	position: fixed;
+	inset: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	background: rgba(0, 0, 0, 0.45);
+	z-index: 100;
+}
+
+.dialog {
+	width: min(440px, calc(100vw - 32px));
+	padding: 20px;
+	background: var(--lcr-bg);
+	border: 1px solid var(--lcr-border);
+	border-radius: 8px;
+	box-shadow: 0 12px 32px rgba(0, 0, 0, 0.25);
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	font-family: var(--lcr-font-sans);
+}
+
+.title {
+	margin: 0;
+	font-size: 16px;
+	font-weight: 600;
+}
+
+.description {
+	margin: 0;
+	font-size: 13px;
+	line-height: 1.45;
+	color: var(--lcr-fg-muted);
+}
+
+.section {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.sectionLabel {
+	font-size: 12px;
+	font-weight: 600;
+	color: var(--lcr-fg-muted);
+	text-transform: uppercase;
+}
+
+.threadList {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+
+.threadItem {
+	padding: 2px 8px;
+	border: 1px solid var(--lcr-border);
+	border-radius: 999px;
+	background: var(--lcr-bg-subtle);
+	font-family: var(--lcr-font-mono);
+	font-size: 12px;
+	font-weight: 600;
+}
+
+.draftSummary {
+	font-size: 13px;
+	color: var(--lcr-fg);
+}
+
+.error {
+	font-size: 12px;
+	color: var(--lcr-del-fg);
+}
+
+.actions {
+	display: flex;
+	justify-content: flex-end;
+	gap: 8px;
+	margin-top: 4px;
+}
+
+.cancelButton,
+.confirmButton {
+	padding: 6px 12px;
+	border-radius: 6px;
+	font-size: 13px;
+	font-weight: 500;
+	cursor: pointer;
+}
+
+.cancelButton {
+	border: 1px solid var(--lcr-border);
+	background: var(--lcr-bg);
+	color: var(--lcr-fg);
+}
+
+.confirmButton {
+	border: 1px solid var(--lcr-accent);
+	background: var(--lcr-accent);
+	color: #ffffff;
+}
+
+.cancelButton:disabled,
+.confirmButton:disabled {
+	opacity: 0.55;
+	cursor: default;
+}

@@ -1,7 +1,14 @@
 import { type FormEvent, useState } from "react";
-import type { CommentDto, ThreadDto } from "../../shared/index.js";
+import type {
+	CommentDto,
+	PendingStatusChange,
+	ThreadDto,
+} from "../../shared/index.js";
 import { Markdown } from "./Markdown.js";
 import styles from "./ThreadCard.module.css";
+
+/** Default no-op callback used when optional status handlers are omitted. */
+const NOOP = (): void => undefined;
 
 /** Props for `<ThreadCard>`. */
 export type ThreadCardProps = {
@@ -23,15 +30,23 @@ export type ThreadCardProps = {
 	) => void | Promise<void>;
 	/** Deletes an existing Reviewer Draft Comment. */
 	readonly onDeleteComment: (commentId: string) => void | Promise<void>;
+	/** Drafts a pending `"resolve"` or `"reopen"` status change on this Thread (ST2). */
+	readonly onSetPendingStatus?: (
+		threadId: number,
+		change: PendingStatusChange,
+	) => void | Promise<void>;
+	/** Undoes a drafted pending status change on this Thread (ST2). */
+	readonly onClearPendingStatus?: (threadId: number) => void | Promise<void>;
 	/** Disables mutation buttons while a request is in flight. */
 	readonly isBusy?: boolean;
 };
 
 /**
- * Displays a single Thread with its Comments, Outdated badge and original snapshot when
- * Outdated (T5), Draft edit/delete controls, and a reply composer.
+ * Displays a single Thread with its Comments, resolution metadata (ST4), pending status
+ * Drafts with Undo (ST2, ST5), Outdated badge and original snapshot (T5), Draft edit/delete
+ * controls, and a reply composer with Comment / Resolve / Reopen actions.
  *
- * @param props - Thread data and mutation callbacks for reply, edit, and delete.
+ * @param props - Thread data and mutation callbacks.
  */
 export function ThreadCard({
 	thread,
@@ -40,6 +55,8 @@ export function ThreadCard({
 	onReply,
 	onEditComment,
 	onDeleteComment,
+	onSetPendingStatus = NOOP,
+	onClearPendingStatus = NOOP,
 	isBusy = false,
 }: ThreadCardProps) {
 	const [replyBody, setReplyBody] = useState("");
@@ -47,6 +64,18 @@ export function ThreadCard({
 	const [editBody, setEditBody] = useState("");
 
 	const isOutdated = outdated ?? (thread.kind === "line" && thread.outdated);
+	const isSubmitted = thread.comments.some(
+		(comment) => comment.state === "submitted",
+	);
+	const hasReviewerDraftComment = thread.comments.some(
+		(comment) => comment.state === "draft" && comment.role === "reviewer",
+	);
+	const trimmedReply = replyBody.trim();
+	const hasReplyText = trimmedReply.length > 0;
+	const showReopenHint =
+		thread.pendingStatus === "reopen" && !hasReviewerDraftComment;
+	const statusAction: PendingStatusChange =
+		thread.status === "open" ? "resolve" : "reopen";
 
 	const startEditing = (comment: CommentDto): void => {
 		setEditingId(comment.id);
@@ -76,11 +105,19 @@ export function ThreadCard({
 		event: FormEvent<HTMLFormElement>,
 	): Promise<void> => {
 		event.preventDefault();
-		const trimmed = replyBody.trim();
-		if (trimmed.length === 0 || isBusy) {
+		if (!hasReplyText || isBusy) {
 			return;
 		}
-		await onReply(thread.id, trimmed);
+		await onReply(thread.id, trimmedReply);
+		setReplyBody("");
+	};
+
+	const handleCommentAndChangeStatus = async (): Promise<void> => {
+		if (!hasReplyText || isBusy) {
+			return;
+		}
+		await onReply(thread.id, trimmedReply);
+		await onSetPendingStatus(thread.id, statusAction);
 		setReplyBody("");
 	};
 
@@ -107,6 +144,51 @@ export function ThreadCard({
 					</span>
 				)}
 			</header>
+
+			{thread.status === "resolved" && (
+				<div className={styles.resolvedMeta} data-testid="resolved-meta">
+					<span>Resolved by {formatResolver(thread)}</span>
+					{thread.resolvedAt !== null && (
+						<>
+							{" at "}
+							<time dateTime={new Date(thread.resolvedAt).toISOString()}>
+								{new Date(thread.resolvedAt).toLocaleString()}
+							</time>
+						</>
+					)}
+				</div>
+			)}
+
+			{thread.pendingStatus !== null && (
+				<div
+					className={styles.pendingStatusBar}
+					data-testid="pending-status-bar"
+				>
+					<div className={styles.pendingStatusRow}>
+						<span className={styles.pendingStatusLabel}>
+							{thread.pendingStatus === "resolve"
+								? "Will resolve on Submit"
+								: "Will reopen on Submit"}
+						</span>
+						<button
+							type="button"
+							className={styles.linkButton}
+							onClick={() => void onClearPendingStatus(thread.id)}
+							disabled={isBusy}
+						>
+							Undo
+						</button>
+					</div>
+					{showReopenHint && (
+						<div
+							className={styles.reopenHint}
+							data-testid="reopen-no-comment-hint"
+						>
+							Note: the Author won&apos;t see this until you add a Comment.
+						</div>
+					)}
+				</div>
+			)}
 
 			{isOutdated && thread.kind === "line" && thread.snapshot.length > 0 && (
 				<div className={styles.snapshotBox} data-testid="outdated-snapshot">
@@ -209,12 +291,34 @@ export function ThreadCard({
 					aria-label={`Reply to thread #${thread.id}`}
 				/>
 				<div className={styles.formActions}>
+					{isSubmitted && thread.pendingStatus === null && (
+						<>
+							<button
+								type="button"
+								className={styles.secondaryButton}
+								disabled={isBusy}
+								onClick={() => void onSetPendingStatus(thread.id, statusAction)}
+							>
+								{statusAction === "resolve" ? "Resolve" : "Reopen"}
+							</button>
+							<button
+								type="button"
+								className={styles.secondaryButton}
+								disabled={!hasReplyText || isBusy}
+								onClick={() => void handleCommentAndChangeStatus()}
+							>
+								{statusAction === "resolve"
+									? "Comment and resolve"
+									: "Comment and reopen"}
+							</button>
+						</>
+					)}
 					<button
 						type="submit"
 						className={styles.primaryButton}
-						disabled={replyBody.trim().length === 0 || isBusy}
+						disabled={!hasReplyText || isBusy}
 					>
-						Reply
+						Comment
 					</button>
 				</div>
 			</form>
@@ -228,4 +332,12 @@ function formatCommentAuthor(comment: CommentDto): string {
 		return comment.label ?? "Reviewer";
 	}
 	return comment.label ?? "Author";
+}
+
+/** Formats the display label for whoever resolved a Thread (ST4). */
+function formatResolver(thread: ThreadDto): string {
+	if (thread.resolvedByRole === "author") {
+		return thread.resolvedByLabel ?? "Author";
+	}
+	return thread.resolvedByLabel ?? "Reviewer";
 }

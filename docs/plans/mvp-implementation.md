@@ -349,7 +349,7 @@ Mark each sub-milestone's status line `[x]` when it is done. Delete this file on
 
 ## M12: Status changes and Complete Review
 
-- [ ] Status
+- [x] Status
 
 **APIs**
 - Routes:

@@ -301,3 +301,39 @@ export const SubmitResponseSchema = z.object({
 
 /** `POST ui/submit` response; see `SubmitResponseSchema`. */
 export type SubmitResponse = z.infer<typeof SubmitResponseSchema>;
+
+/** Request body for `PUT ui/threads/:id/pending-status`. */
+export const SetPendingStatusRequestSchema = z.object({
+	/** Drafted status transition (`"resolve"` or `"reopen"`) to apply on Submit (ST2). */
+	change: PendingStatusChangeSchema,
+});
+
+/** `PUT ui/threads/:id/pending-status` request body; see `SetPendingStatusRequestSchema`. */
+export type SetPendingStatusRequest = z.infer<
+	typeof SetPendingStatusRequestSchema
+>;
+
+/** Request body for `POST ui/review/complete`. */
+export const CompleteReviewRequestSchema = z.object({
+	/**
+	 * Must be `true` to complete a Review that still has Open Threads; when `false` and Open
+	 * Threads remain, the server responds with `409 open-threads` (R3).
+	 */
+	confirm: z.boolean(),
+});
+
+/** `POST ui/review/complete` request body; see `CompleteReviewRequestSchema`. */
+export type CompleteReviewRequest = z.infer<typeof CompleteReviewRequestSchema>;
+
+/** Response of `POST ui/review/complete`. */
+export const CompleteReviewResponseSchema = z.object({
+	/** Internal ULID of the Completed Review. */
+	reviewId: z.string().min(1),
+	/** Epoch millisecond timestamp recorded as `completedAt`. */
+	completedAt: z.number(),
+});
+
+/** `POST ui/review/complete` response; see `CompleteReviewResponseSchema`. */
+export type CompleteReviewResponse = z.infer<
+	typeof CompleteReviewResponseSchema
+>;

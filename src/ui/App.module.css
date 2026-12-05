@@ -15,10 +15,21 @@
 	flex-shrink: 0;
 }
 
+.brandGroup {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+}
+
 .brand {
 	font-weight: 700;
 	font-size: 15px;
 	letter-spacing: -0.01em;
+}
+
+.reviewStatus {
+	font-size: 12px;
+	color: var(--lcr-fg-muted);
 }
 
 .topbarActions {
@@ -27,6 +38,7 @@
 	gap: 12px;
 }
 
+.completeButton,
 .reloadButton {
 	padding: 4px 12px;
 	border: 1px solid var(--lcr-border);
@@ -38,11 +50,13 @@
 	cursor: pointer;
 }
 
+.completeButton:disabled,
 .reloadButton:disabled {
 	opacity: 0.6;
 	cursor: default;
 }
 
+.completeButton:hover:not(:disabled),
 .reloadButton:hover:not(:disabled) {
 	background: var(--lcr-bg-subtle);
 }

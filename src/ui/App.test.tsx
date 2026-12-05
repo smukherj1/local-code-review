@@ -1,4 +1,4 @@
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
 	DiffResponse,
@@ -7,38 +7,58 @@ import type {
 	ThreadDto,
 } from "../shared/index.js";
 import { App } from "./App.js";
+import { UiApiError } from "./api/client.js";
 import * as api from "./api/index.js";
 
-vi.mock("./api/index.js", () => ({
-	useDiff: vi.fn(),
-	useReviewState: vi.fn(),
-	useFile: vi.fn(),
-	useCreateThread: vi.fn(() => ({
-		mutateAsync: vi.fn(),
-		isPending: false,
-		error: null,
-	})),
-	useAddComment: vi.fn(() => ({
-		mutateAsync: vi.fn(),
-		isPending: false,
-		error: null,
-	})),
-	useEditComment: vi.fn(() => ({
-		mutateAsync: vi.fn(),
-		isPending: false,
-		error: null,
-	})),
-	useDeleteComment: vi.fn(() => ({
-		mutateAsync: vi.fn(),
-		isPending: false,
-		error: null,
-	})),
-	useSubmitReview: vi.fn(() => ({
-		mutateAsync: vi.fn(),
-		isPending: false,
-		error: null,
-	})),
-}));
+vi.mock("./api/index.js", async () => {
+	const actual = await vi.importActual<typeof api>("./api/index.js");
+	return {
+		UiApiError: actual.UiApiError,
+		useDiff: vi.fn(),
+		useReviewState: vi.fn(),
+		useFile: vi.fn(),
+		useCreateThread: vi.fn(() => ({
+			mutateAsync: vi.fn(),
+			isPending: false,
+			error: null,
+		})),
+		useAddComment: vi.fn(() => ({
+			mutateAsync: vi.fn(),
+			isPending: false,
+			error: null,
+		})),
+		useEditComment: vi.fn(() => ({
+			mutateAsync: vi.fn(),
+			isPending: false,
+			error: null,
+		})),
+		useDeleteComment: vi.fn(() => ({
+			mutateAsync: vi.fn(),
+			isPending: false,
+			error: null,
+		})),
+		useSetPendingStatus: vi.fn(() => ({
+			mutateAsync: vi.fn(),
+			isPending: false,
+			error: null,
+		})),
+		useClearPendingStatus: vi.fn(() => ({
+			mutateAsync: vi.fn(),
+			isPending: false,
+			error: null,
+		})),
+		useSubmitReview: vi.fn(() => ({
+			mutateAsync: vi.fn(),
+			isPending: false,
+			error: null,
+		})),
+		useCompleteReview: vi.fn(() => ({
+			mutateAsync: vi.fn(),
+			isPending: false,
+			error: null,
+		})),
+	};
+});
 
 vi.mock("./events/index.js", () => ({
 	useUiEvents: vi.fn(),
@@ -46,6 +66,7 @@ vi.mock("./events/index.js", () => ({
 
 const mockedUseDiff = vi.mocked(api.useDiff);
 const mockedUseReviewState = vi.mocked(api.useReviewState);
+const mockedUseCompleteReview = vi.mocked(api.useCompleteReview);
 
 /** Builds a minimal successful TanStack Query result stub. */
 function querySuccess<T>(data: T) {
@@ -285,5 +306,67 @@ describe("App document title and newly created Thread pinning [unit]", () => {
 		expect(threadRow?.getAttribute("data-thread-anchor-side")).toBe("work");
 		expect(threadRow?.getAttribute("data-thread-anchor-start")).toBe("3");
 		expect(threadRow?.getAttribute("data-thread-anchor-end")).toBe("4");
+	});
+
+	it("opens the Complete Review dialog with Open Threads and Draft count returned in a 409 open-threads error", async () => {
+		// Setup: active Review where `completeReview({ confirm: false })` rejects with a 409
+		// `open-threads` `UiApiError` carrying `openThreadIds: [1, 3]` and `draftCount: 2`.
+		// Expect: clicking "Complete Review" opens `<CompleteReviewDialog>` listing #1, #3, and
+		// "2 unsubmitted drafts"; confirming calls `completeReview({ confirm: true })`.
+		const diff: DiffResponse = {
+			base: "0000000000000000000000000000000000000001",
+			snapshot: "0000000000000000000000000000000000000002",
+			files: [makeFile()],
+			positions: {},
+		};
+		const mutateAsync = vi
+			.fn()
+			.mockRejectedValueOnce(
+				new UiApiError("Open threads remain.", 409, "open-threads", {
+					openThreadIds: [1, 3],
+					draftCount: 2,
+				}),
+			)
+			.mockResolvedValueOnce({ reviewId: "rev-1", completedAt: 500 });
+
+		mockedUseDiff.mockReturnValue(
+			querySuccess(diff) as unknown as ReturnType<typeof api.useDiff>,
+		);
+		mockedUseReviewState.mockReturnValue(
+			querySuccess({
+				review: {
+					id: "rev-1",
+					baseSha: diff.base,
+					startedAt: 1,
+					completedAt: null,
+				},
+				threads: [],
+				waitingOnReviewer: 0,
+			}) as unknown as ReturnType<typeof api.useReviewState>,
+		);
+		mockedUseCompleteReview.mockReturnValue({
+			mutateAsync,
+			isPending: false,
+			error: null,
+		} as unknown as ReturnType<typeof api.useCompleteReview>);
+
+		render(<App />);
+
+		fireEvent.click(screen.getByRole("button", { name: "Complete Review" }));
+
+		const dialog = await screen.findByTestId("complete-review-dialog");
+		expect(dialog.textContent).toContain("#1");
+		expect(dialog.textContent).toContain("#3");
+		expect(screen.getByTestId("complete-draft-count").textContent).toBe(
+			"2 unsubmitted drafts",
+		);
+
+		const confirmButton = dialog.querySelectorAll("button")[1];
+		expect(confirmButton).toBeDefined();
+		fireEvent.click(confirmButton as HTMLButtonElement);
+
+		await vi.waitFor(() => {
+			expect(mutateAsync).toHaveBeenCalledWith({ confirm: true });
+		});
 	});
 });

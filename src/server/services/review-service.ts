@@ -6,6 +6,7 @@ import {
 	type AuthorThread,
 	type AuthorThreadCode,
 	type CommentDto,
+	type CompleteReviewResponse,
 	type CreateThreadRequest,
 	type DeleteCommentResponse,
 	type DiffResponse,
@@ -20,8 +21,10 @@ import {
 import type { DiffSnapshot, Vcs } from "../io/vcs/index.js";
 import {
 	authorTodo,
+	checkPendingStatus,
 	DraftDeletionError,
 	planAuthorStatus,
+	planCompletion,
 	planDraftDeletion,
 	planSubmission,
 	type ReviewState,
@@ -132,6 +135,27 @@ export interface ReviewerService {
 	deleteComment(commentId: string): DeleteCommentResponse;
 
 	/**
+	 * Drafts a pending `"resolve"` or `"reopen"` status change on a submitted Thread (ST2).
+	 * Takes effect on the next Submit.
+	 *
+	 * @param threadId - Numeric sequence identifier of the target Thread.
+	 * @param change - Requested status transition (`"resolve"` or `"reopen"`).
+	 * @returns The updated `ThreadDto` with `pendingStatus` set.
+	 * @throws {ServiceError} `"not-found"` if missing from the active Review, or `"invalid-state"`
+	 *   if the Thread has never been submitted or is already in the target status.
+	 */
+	setPendingStatus(threadId: number, change: PendingStatusChange): ThreadDto;
+
+	/**
+	 * Clears any drafted pending status change on a Thread in the active Review (ST2).
+	 *
+	 * @param threadId - Numeric sequence identifier of the target Thread.
+	 * @returns The updated `ThreadDto` with `pendingStatus: null`.
+	 * @throws {ServiceError} `"not-found"` if missing from the active Review.
+	 */
+	clearPendingStatus(threadId: number): ThreadDto;
+
+	/**
 	 * Atomically Submits all Draft Comments and pending status changes in the active Review
 	 * as one Submission batch (S3, ST2–ST4).
 	 *
@@ -139,6 +163,19 @@ export interface ReviewerService {
 	 * @throws {ServiceError} With `"invalid-state"` if no Review is active or no Drafts exist.
 	 */
 	submit(): SubmitResponse;
+
+	/**
+	 * Marks the active Review as completed (R3–R5).
+	 *
+	 * When Open Threads remain and `confirm` is `false`, rejects with `"open-threads"` carrying
+	 * `{ openThreadIds, draftCount }`. Unsubmitted Drafts stay in the Completed Review as Drafts.
+	 *
+	 * @param confirm - Whether the Reviewer confirmed completing with Open Threads.
+	 * @returns `{ reviewId, completedAt }` of the newly Completed Review.
+	 * @throws {ServiceError} `"invalid-state"` if no Review is active, or `"open-threads"` if
+	 *   Open Threads remain and `confirm` is `false`.
+	 */
+	completeReview(confirm: boolean): CompleteReviewResponse;
 }
 
 /**
@@ -259,7 +296,12 @@ export function createReviewService(
 		editComment: (commentId, body) =>
 			editDraftComment(store, bus, now, commentId, body),
 		deleteComment: (commentId) => deleteDraftComment(store, bus, commentId),
+		setPendingStatus: (threadId, change) =>
+			setThreadPendingStatus(store, bus, threadId, change),
+		clearPendingStatus: (threadId) =>
+			clearThreadPendingStatus(store, bus, threadId),
 		submit: () => submitActiveReview(store, bus, now, newId),
+		completeReview: (confirm) => completeActiveReview(store, bus, now, confirm),
 	};
 
 	const author: AuthorService = {
@@ -895,6 +937,115 @@ function submitActiveReview(
 	}
 	bus.publish({ type: "drafts-changed" });
 	return committed.response;
+}
+
+/**
+ * Validates and saves a Reviewer's drafted pending status change on a Thread, then publishes
+ * invalidations after commit (ST2).
+ */
+function setThreadPendingStatus(
+	store: Store,
+	bus: EventBus,
+	threadId: number,
+	change: PendingStatusChange,
+): ThreadDto {
+	const updated = store.transaction((tx) => {
+		const review = tx.getActiveReview();
+		const thread = tx.getThread(threadId);
+		if (review === null || thread === null || thread.reviewId !== review.id) {
+			throw new ServiceError(
+				"not-found",
+				`Thread #${threadId} was not found in the active Review.`,
+			);
+		}
+		const comments = tx.listCommentsByThread(threadId);
+		const check = checkPendingStatus(
+			{ status: thread.status, comments },
+			change,
+		);
+		if (check.kind === "invalid-state") {
+			throw new ServiceError("invalid-state", check.message);
+		}
+		tx.setPendingStatus(threadId, change);
+		return toThreadDto({ ...thread, pendingStatus: change }, comments);
+	});
+
+	bus.publish({ type: "thread-changed", id: threadId });
+	bus.publish({ type: "drafts-changed" });
+	return updated;
+}
+
+/**
+ * Clears a Reviewer's drafted pending status change on a Thread and publishes invalidations
+ * after commit if one was set (ST2).
+ */
+function clearThreadPendingStatus(
+	store: Store,
+	bus: EventBus,
+	threadId: number,
+): ThreadDto {
+	const { updated, changed } = store.transaction((tx) => {
+		const review = tx.getActiveReview();
+		const thread = tx.getThread(threadId);
+		if (review === null || thread === null || thread.reviewId !== review.id) {
+			throw new ServiceError(
+				"not-found",
+				`Thread #${threadId} was not found in the active Review.`,
+			);
+		}
+		const comments = tx.listCommentsByThread(threadId);
+		const hadPending = thread.pendingStatus !== null;
+		if (hadPending) {
+			tx.setPendingStatus(threadId, null);
+		}
+		return {
+			updated: toThreadDto({ ...thread, pendingStatus: null }, comments),
+			changed: hadPending,
+		};
+	});
+
+	if (changed) {
+		bus.publish({ type: "thread-changed", id: threadId });
+		bus.publish({ type: "drafts-changed" });
+	}
+	return updated;
+}
+
+/**
+ * Atomically marks the active Review as completed (or rejects with `open-threads` when Open
+ * Threads remain and `confirm` is `false`), then publishes invalidations after commit (R3–R5).
+ */
+function completeActiveReview(
+	store: Store,
+	bus: EventBus,
+	now: () => number,
+	confirm: boolean,
+): CompleteReviewResponse {
+	const result = store.transaction((tx) => {
+		const review = tx.getActiveReview();
+		if (review === null) {
+			throw new ServiceError("invalid-state", "No active Review to complete.");
+		}
+		const { reviewState } = loadReviewBundle(tx, review);
+		const plan = planCompletion(reviewState);
+		if (plan.openThreadIds.length > 0 && !confirm) {
+			throw new ServiceError(
+				"open-threads",
+				`Review still has ${plan.openThreadIds.length} open Thread(s).`,
+				{
+					openThreadIds: plan.openThreadIds,
+					draftCount: plan.draftCount,
+				},
+			);
+		}
+		const completedAt = now();
+		tx.completeReview(review.id, completedAt);
+		return { reviewId: review.id, completedAt };
+	});
+
+	bus.publish({ type: "review-changed" });
+	bus.publish({ type: "drafts-changed" });
+	return result;
 }
 
 /**

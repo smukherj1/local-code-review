@@ -5,6 +5,7 @@ import type {
 	DiffLine,
 	FileDiff,
 	Hunk,
+	PendingStatusChange,
 	Side,
 	ThreadDto,
 } from "../../shared/index.js";
@@ -65,6 +66,13 @@ export type DiffViewProps = {
 	) => void | Promise<void>;
 	/** Deletes a Draft Comment on an inline Thread. */
 	readonly onDeleteComment?: (commentId: string) => void | Promise<void>;
+	/** Drafts a pending `"resolve"` or `"reopen"` status change on an inline Thread. */
+	readonly onSetPendingStatus?: (
+		threadId: number,
+		change: PendingStatusChange,
+	) => void | Promise<void>;
+	/** Undoes a drafted pending status change on an inline Thread. */
+	readonly onClearPendingStatus?: (threadId: number) => void | Promise<void>;
 	/** Disables Thread mutation controls while a request is in flight. */
 	readonly isBusy?: boolean;
 	/** Optional error message from the last Thread creation attempt. */
@@ -144,6 +152,8 @@ export function DiffView({
 	onReply = NOOP,
 	onEditComment = NOOP,
 	onDeleteComment = NOOP,
+	onSetPendingStatus = NOOP,
+	onClearPendingStatus = NOOP,
 	isBusy = false,
 	createError = null,
 }: DiffViewProps) {
@@ -244,6 +254,8 @@ export function DiffView({
 								onReply={onReply}
 								onEditComment={onEditComment}
 								onDeleteComment={onDeleteComment}
+								onSetPendingStatus={onSetPendingStatus}
+								onClearPendingStatus={onClearPendingStatus}
 								isBusy={isBusy}
 							/>
 						</div>
@@ -279,6 +291,8 @@ export function DiffView({
 								onReply,
 								onEditComment,
 								onDeleteComment,
+								onSetPendingStatus,
+								onClearPendingStatus,
 								isBusy,
 								createError,
 							});
@@ -473,6 +487,11 @@ type RenderRowArgs = {
 		body: string,
 	) => void | Promise<void>;
 	readonly onDeleteComment: (commentId: string) => void | Promise<void>;
+	readonly onSetPendingStatus: (
+		threadId: number,
+		change: PendingStatusChange,
+	) => void | Promise<void>;
+	readonly onClearPendingStatus: (threadId: number) => void | Promise<void>;
 	readonly isBusy: boolean;
 	readonly createError: string | null;
 };
@@ -515,6 +534,8 @@ function renderDiffRow(args: RenderRowArgs) {
 					onReply={args.onReply}
 					onEditComment={args.onEditComment}
 					onDeleteComment={args.onDeleteComment}
+					onSetPendingStatus={args.onSetPendingStatus}
+					onClearPendingStatus={args.onClearPendingStatus}
 					isBusy={args.isBusy}
 				/>
 			</div>

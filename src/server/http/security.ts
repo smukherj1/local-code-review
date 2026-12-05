@@ -44,13 +44,25 @@ export function tokenMatches(
 }
 
 /**
- * Builds the JSON error response shared by every API failure: `{ error: { code, message, issues? } }`.
+ * Optional structured detail fields included on specific API error responses.
+ */
+export type ErrorResponseDetails = {
+	/** Zod validation issues included on `400 invalid-request` responses. */
+	readonly issues?: readonly unknown[];
+	/** Open Thread ids included on `409 open-threads` responses (R3). */
+	readonly openThreadIds?: readonly number[];
+	/** Unsubmitted Draft count included on `409 open-threads` responses (R3). */
+	readonly draftCount?: number;
+};
+
+/**
+ * Builds the JSON error response shared by every API failure: `{ error: { code, message, ... } }`.
  *
  * @param c - Hono request context.
  * @param status - HTTP status code.
  * @param code - Closed error code.
  * @param message - Human-readable explanation.
- * @param issues - Optional Zod validation issues included on `400 invalid-request` responses.
+ * @param extra - Optional Zod validation issues array or structured `ErrorResponseDetails`.
  * @returns The response to send.
  */
 export function errorResponse(
@@ -58,10 +70,23 @@ export function errorResponse(
 	status: 400 | 401 | 403 | 404 | 409 | 410 | 500,
 	code: ErrorCode,
 	message: string,
-	issues?: readonly unknown[],
+	extra?: readonly unknown[] | ErrorResponseDetails,
 ): Response {
-	const error =
-		issues === undefined ? { code, message } : { code, message, issues };
+	const error: Record<string, unknown> = { code, message };
+	if (Array.isArray(extra)) {
+		error.issues = extra;
+	} else if (extra !== undefined) {
+		const details = extra as ErrorResponseDetails;
+		if (details.issues !== undefined) {
+			error.issues = details.issues;
+		}
+		if (details.openThreadIds !== undefined) {
+			error.openThreadIds = details.openThreadIds;
+		}
+		if (details.draftCount !== undefined) {
+			error.draftCount = details.draftCount;
+		}
+	}
 	return c.json({ error }, status);
 }
 

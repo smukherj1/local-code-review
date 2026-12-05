@@ -15,6 +15,7 @@ export const API_PREFIX = "/api/v1";
  * - `"not-found"` (404): No route or resource matches the request.
  * - `"invalid-state"` (409): Operation is disallowed in the resource's current state.
  * - `"base-missing"` (409): The Base SHA supplied when starting a Review no longer exists.
+ * - `"open-threads"` (409): Completing a Review with Open Threads without `confirm: true`.
  * - `"thread-in-completed-review"` (410): Target Thread belongs to a Completed Review.
  * - `"internal"` (500): An unexpected server failure; details are in the server log.
  */
@@ -25,6 +26,7 @@ export const ErrorCode = z.enum([
 	"not-found",
 	"invalid-state",
 	"base-missing",
+	"open-threads",
 	"thread-in-completed-review",
 	"internal",
 ]);
@@ -32,7 +34,7 @@ export const ErrorCode = z.enum([
 /** Machine-readable error code; see `ErrorCode` for the members. */
 export type ErrorCode = z.infer<typeof ErrorCode>;
 
-/** Body of every API error response: `{ error: { code, message, issues? } }`. */
+/** Body of every API error response: `{ error: { code, message, issues?, openThreadIds?, draftCount? } }`. */
 export const ErrorBody = z.object({
 	error: z.object({
 		/** Closed error classification. */
@@ -41,6 +43,10 @@ export const ErrorBody = z.object({
 		message: z.string(),
 		/** Optional Zod validation issues included on `400 invalid-request` responses. */
 		issues: z.array(z.unknown()).optional(),
+		/** Optional Open Thread ids included on `409 open-threads` responses (R3). */
+		openThreadIds: z.array(z.number().int().min(1)).optional(),
+		/** Optional unsubmitted Draft count included on `409 open-threads` responses (R3). */
+		draftCount: z.number().int().min(0).optional(),
 	}),
 });
 

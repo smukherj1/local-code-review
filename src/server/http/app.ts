@@ -166,6 +166,12 @@ function mapServiceError(c: Context, error: ServiceError): Response {
 	} else if (error.code === "thread-in-completed-review") {
 		status = 410;
 	}
+	if (error.code === "open-threads") {
+		return errorResponse(c, status, error.code, error.message, {
+			openThreadIds: error.openThreadIds,
+			draftCount: error.draftCount,
+		});
+	}
 	return errorResponse(c, status, error.code, error.message);
 }
 

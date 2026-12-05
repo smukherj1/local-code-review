@@ -3,9 +3,11 @@ import { streamSSE } from "hono/streaming";
 import {
 	AddCommentRequestSchema,
 	API_PREFIX,
+	CompleteReviewRequestSchema,
 	CreateThreadRequestSchema,
 	EditCommentRequestSchema,
 	FileQuerySchema,
+	SetPendingStatusRequestSchema,
 } from "../../shared/index.js";
 import type { EventBus, ReviewService } from "../services/index.js";
 import { parseJsonBody, parseThreadIdParam } from "./parse.js";
@@ -100,8 +102,52 @@ export function registerUiRoutes(
 		return c.json(result);
 	});
 
+	app.put(`${uiPrefix}/threads/:id/pending-status`, async (c) => {
+		const threadId = parseThreadIdParam(c.req.param("id"));
+		if (threadId === null) {
+			return errorResponse(
+				c,
+				400,
+				"invalid-request",
+				"Thread id must be a positive integer.",
+			);
+		}
+		const parsed = await parseJsonBody(c, SetPendingStatusRequestSchema);
+		if (!parsed.ok) {
+			return parsed.response;
+		}
+		const thread = review.reviewer.setPendingStatus(
+			threadId,
+			parsed.data.change,
+		);
+		return c.json(thread);
+	});
+
+	app.delete(`${uiPrefix}/threads/:id/pending-status`, (c) => {
+		const threadId = parseThreadIdParam(c.req.param("id"));
+		if (threadId === null) {
+			return errorResponse(
+				c,
+				400,
+				"invalid-request",
+				"Thread id must be a positive integer.",
+			);
+		}
+		const thread = review.reviewer.clearPendingStatus(threadId);
+		return c.json(thread);
+	});
+
 	app.post(`${uiPrefix}/submit`, (c) => {
 		const result = review.reviewer.submit();
+		return c.json(result);
+	});
+
+	app.post(`${uiPrefix}/review/complete`, async (c) => {
+		const parsed = await parseJsonBody(c, CompleteReviewRequestSchema);
+		if (!parsed.ok) {
+			return parsed.response;
+		}
+		const result = review.reviewer.completeReview(parsed.data.confirm);
 		return c.json(result);
 	});
 

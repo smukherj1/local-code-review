@@ -7,10 +7,13 @@ import {
 } from "@tanstack/react-query";
 import type {
 	CommentDto,
+	CompleteReviewRequest,
+	CompleteReviewResponse,
 	CreateThreadRequest,
 	DeleteCommentResponse,
 	DiffResponse,
 	FileContentResponse,
+	PendingStatusChange,
 	ReviewerStateResponse,
 	Side,
 	SubmitResponse,
@@ -18,12 +21,15 @@ import type {
 } from "../../shared/index.js";
 import {
 	addComment,
+	clearPendingStatus,
+	completeReview,
 	createThread,
 	deleteComment,
 	editComment,
 	fetchDiff,
 	fetchFile,
 	fetchReviewState,
+	setPendingStatus,
 	submitReview,
 } from "./client.js";
 
@@ -125,6 +131,14 @@ export type EditCommentVariables = {
 	readonly commentId: string;
 	/** Replacement Markdown body. */
 	readonly body: string;
+};
+
+/** Input variables for `useSetPendingStatus`. */
+export type SetPendingStatusVariables = {
+	/** Numeric sequence identifier of the target Thread. */
+	readonly threadId: number;
+	/** Drafted status transition (`"resolve"` or `"reopen"`). */
+	readonly change: PendingStatusChange;
 };
 
 /**
@@ -236,6 +250,77 @@ export function useSubmitReview(): UseMutationResult<
 	const queryClient = useQueryClient();
 	return useMutation({
 		mutationFn: () => submitReview(),
+		onSuccess: () => {
+			void queryClient.invalidateQueries({
+				queryKey: UI_QUERY_KEYS.reviewState,
+			});
+		},
+	});
+}
+
+/**
+ * Mutation hook for drafting a pending `"resolve"` or `"reopen"` change on a Thread
+ * (`PUT ui/threads/:id/pending-status`).
+ *
+ * Invalidates the Review state query after a successful commit.
+ *
+ * @returns TanStack Mutation result resolving to the updated `ThreadDto`.
+ */
+export function useSetPendingStatus(): UseMutationResult<
+	ThreadDto,
+	Error,
+	SetPendingStatusVariables
+> {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: ({ threadId, change }: SetPendingStatusVariables) =>
+			setPendingStatus(threadId, { change }),
+		onSuccess: () => {
+			void queryClient.invalidateQueries({
+				queryKey: UI_QUERY_KEYS.reviewState,
+			});
+		},
+	});
+}
+
+/**
+ * Mutation hook for undoing a drafted pending status change (`DELETE ui/threads/:id/pending-status`).
+ *
+ * Invalidates the Review state query after a successful commit.
+ *
+ * @returns TanStack Mutation result resolving to the updated `ThreadDto`.
+ */
+export function useClearPendingStatus(): UseMutationResult<
+	ThreadDto,
+	Error,
+	number
+> {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: (threadId: number) => clearPendingStatus(threadId),
+		onSuccess: () => {
+			void queryClient.invalidateQueries({
+				queryKey: UI_QUERY_KEYS.reviewState,
+			});
+		},
+	});
+}
+
+/**
+ * Mutation hook for completing the active Review (`POST ui/review/complete`).
+ *
+ * Invalidates the Review state query after a successful completion.
+ *
+ * @returns TanStack Mutation result resolving to `CompleteReviewResponse`.
+ */
+export function useCompleteReview(): UseMutationResult<
+	CompleteReviewResponse,
+	Error,
+	CompleteReviewRequest
+> {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: (request: CompleteReviewRequest) => completeReview(request),
 		onSuccess: () => {
 			void queryClient.invalidateQueries({
 				queryKey: UI_QUERY_KEYS.reviewState,

@@ -28,7 +28,22 @@ vi.mock("../api/index.js", () => ({
 		isPending: false,
 		error: null,
 	})),
+	useSetPendingStatus: vi.fn(() => ({
+		mutateAsync: vi.fn(),
+		isPending: false,
+		error: null,
+	})),
+	useClearPendingStatus: vi.fn(() => ({
+		mutateAsync: vi.fn(),
+		isPending: false,
+		error: null,
+	})),
 	useSubmitReview: vi.fn(() => ({
+		mutateAsync: vi.fn(),
+		isPending: false,
+		error: null,
+	})),
+	useCompleteReview: vi.fn(() => ({
 		mutateAsync: vi.fn(),
 		isPending: false,
 		error: null,

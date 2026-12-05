@@ -2,6 +2,8 @@ import {
 	type AddCommentRequest,
 	API_PREFIX,
 	type CommentDto,
+	type CompleteReviewRequest,
+	type CompleteReviewResponse,
 	type CreateThreadRequest,
 	type DeleteCommentResponse,
 	type DiffResponse,
@@ -10,6 +12,7 @@ import {
 	type ErrorCode,
 	type FileContentResponse,
 	type ReviewerStateResponse,
+	type SetPendingStatusRequest,
 	type Side,
 	type SubmitResponse,
 	type ThreadDto,
@@ -17,6 +20,14 @@ import {
 
 /** Base path for all cookie-authenticated Reviewer HTTP routes. */
 const UI_API_PREFIX = `${API_PREFIX}/ui`;
+
+/** Optional structured error details attached to a `UiApiError`. */
+export type UiApiErrorOptions = ErrorOptions & {
+	/** Open Thread ids returned with `409 open-threads` responses (R3). */
+	readonly openThreadIds?: readonly number[];
+	/** Unsubmitted Draft count returned with `409 open-threads` responses (R3). */
+	readonly draftCount?: number;
+};
 
 /**
  * Structured error thrown when a UI API request fails or returns a non-2xx status.
@@ -26,6 +37,10 @@ export class UiApiError extends Error {
 	readonly status: number;
 	/** Closed server error code when the response carried a structured error body, or `null`. */
 	readonly code: ErrorCode | null;
+	/** Open Thread ids returned on `409 open-threads` responses, if present. */
+	readonly openThreadIds?: readonly number[];
+	/** Unsubmitted Draft count returned on `409 open-threads` responses, if present. */
+	readonly draftCount?: number;
 
 	/**
 	 * Creates a `UiApiError` with HTTP status and optional server `ErrorCode`.
@@ -33,18 +48,20 @@ export class UiApiError extends Error {
 	 * @param message - Human-readable description including what operation was attempted.
 	 * @param status - HTTP status code, or `0` on transport failure.
 	 * @param code - Parsed server `ErrorCode`, or `null` if unavailable.
-	 * @param options - Optional standard `ErrorOptions` (e.g. `cause`).
+	 * @param options - Optional standard `ErrorOptions` and structured error details.
 	 */
 	constructor(
 		message: string,
 		status: number,
 		code: ErrorCode | null,
-		options?: ErrorOptions,
+		options?: UiApiErrorOptions,
 	) {
 		super(message, options);
 		this.name = "UiApiError";
 		this.status = status;
 		this.code = code;
+		this.openThreadIds = options?.openThreadIds;
+		this.draftCount = options?.draftCount;
 	}
 }
 
@@ -197,11 +214,68 @@ export function submitReview(): Promise<SubmitResponse> {
 }
 
 /**
+ * Drafts a pending `"resolve"` or `"reopen"` status change on a submitted Thread
+ * (`PUT ui/threads/:id/pending-status`).
+ *
+ * @param threadId - Numeric sequence identifier of the target Thread.
+ * @param request - `{ change: "resolve" | "reopen" }`.
+ * @returns The updated `ThreadDto`.
+ * @throws {UiApiError} When the Thread is missing, never submitted, or already in the target state.
+ */
+export function setPendingStatus(
+	threadId: number,
+	request: SetPendingStatusRequest,
+): Promise<ThreadDto> {
+	return requestUiJson<ThreadDto>(
+		`${UI_API_PREFIX}/threads/${threadId}/pending-status`,
+		"PUT",
+		`update pending status for thread #${threadId}`,
+		{ body: request },
+	);
+}
+
+/**
+ * Clears a drafted pending status change on a Thread (`DELETE ui/threads/:id/pending-status`).
+ *
+ * @param threadId - Numeric sequence identifier of the target Thread.
+ * @returns The updated `ThreadDto` with `pendingStatus: null`.
+ * @throws {UiApiError} When the Thread does not exist in the active Review.
+ */
+export function clearPendingStatus(threadId: number): Promise<ThreadDto> {
+	return requestUiJson<ThreadDto>(
+		`${UI_API_PREFIX}/threads/${threadId}/pending-status`,
+		"DELETE",
+		`undo pending status for thread #${threadId}`,
+	);
+}
+
+/**
+ * Completes the active Review (`POST ui/review/complete`).
+ *
+ * When Open Threads remain and `request.confirm` is `false`, throws `UiApiError` with
+ * `code === "open-threads"`, `openThreadIds`, and `draftCount` (R3).
+ *
+ * @param request - `{ confirm: boolean }`.
+ * @returns `{ reviewId, completedAt }` for the newly Completed Review.
+ * @throws {UiApiError} When no Review is active or confirmation is required for Open Threads.
+ */
+export function completeReview(
+	request: CompleteReviewRequest,
+): Promise<CompleteReviewResponse> {
+	return requestUiJson<CompleteReviewResponse>(
+		`${UI_API_PREFIX}/review/complete`,
+		"POST",
+		"complete review",
+		{ body: request },
+	);
+}
+
+/**
  * Executes a same-origin JSON request against a `ui/*` endpoint and decodes errors.
  */
 async function requestUiJson<T>(
 	url: string,
-	method: "GET" | "POST" | "PATCH" | "DELETE",
+	method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
 	action: string,
 	options?: { readonly body?: unknown; readonly signal?: AbortSignal },
 ): Promise<T> {
@@ -258,6 +332,10 @@ async function buildHttpError(
 				`Failed to ${action}: ${parsed.data.error.message}`,
 				response.status,
 				parsed.data.error.code,
+				{
+					openThreadIds: parsed.data.error.openThreadIds,
+					draftCount: parsed.data.error.draftCount,
+				},
 			);
 		}
 	} catch {
