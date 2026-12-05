@@ -1,6 +1,7 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type {
+	CollapsedReason,
 	CreateThreadRequest,
 	DiffLine,
 	FileDiff,
@@ -77,6 +78,12 @@ export type DiffViewProps = {
 	readonly isBusy?: boolean;
 	/** Optional error message from the last Thread creation attempt. */
 	readonly createError?: string | null;
+	/** Loads full hunks on demand when the Reviewer clicks "Load anyway" on a collapsed file (D4). */
+	readonly onLoadAnyway?: (path: string) => void | Promise<void>;
+	/** Disables the "Load anyway" button while hunks are being fetched. */
+	readonly isLoadingCollapsed?: boolean;
+	/** Optional error message from the last "Load anyway" request. */
+	readonly loadCollapsedError?: string | null;
 };
 
 /** Flattened virtualized row representing a hunk header, diff line, inline Thread, or Composer. */
@@ -156,6 +163,9 @@ export function DiffView({
 	onClearPendingStatus = NOOP,
 	isBusy = false,
 	createError = null,
+	onLoadAnyway,
+	isLoadingCollapsed = false,
+	loadCollapsedError = null,
 }: DiffViewProps) {
 	const scrollRef = useRef<HTMLDivElement | null>(null);
 	const [selection, setSelection] = useState<LineSelection | null>(null);
@@ -268,7 +278,34 @@ export function DiffView({
 				</div>
 			)}
 
-			{rows.length === 0 ? (
+			{file.reviewable.kind === "binary" ? (
+				<div
+					className={styles.reviewabilityNotice}
+					data-testid="binary-file-notice"
+				>
+					Binary file — changed, not reviewable.
+				</div>
+			) : file.reviewable.kind === "collapsed" ? (
+				<div
+					className={styles.reviewabilityNotice}
+					data-testid="collapsed-file-notice"
+				>
+					<span>{formatCollapsedNotice(file.reviewable.reason)}</span>
+					<button
+						type="button"
+						className={styles.loadAnywayButton}
+						disabled={isLoadingCollapsed}
+						onClick={() => void onLoadAnyway?.(file.path)}
+					>
+						{isLoadingCollapsed ? "Loading…" : "Load anyway"}
+					</button>
+					{loadCollapsedError !== null && (
+						<span className={styles.loadError} role="alert">
+							{loadCollapsedError}
+						</span>
+					)}
+				</div>
+			) : rows.length === 0 ? (
 				<div className={styles.empty}>
 					{file.submodule !== undefined
 						? file.submodule.summary
@@ -461,6 +498,18 @@ function estimateRowHeight(row: DiffRow | undefined): number {
 		case "hunk-header":
 		case "line":
 			return ROW_HEIGHT_PX;
+	}
+}
+
+/** Formats a human-readable explanation for why a file's hunks are collapsed by default (D4). */
+function formatCollapsedNotice(reason: CollapsedReason): string {
+	switch (reason) {
+		case "large":
+			return "Large file collapsed by default.";
+		case "lockfile":
+			return "Lockfile collapsed by default.";
+		case "generated":
+			return "Generated file collapsed by default.";
 	}
 }
 

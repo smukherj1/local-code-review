@@ -15,6 +15,7 @@ describe("Composer [unit]", () => {
 		const file: FileDiff = {
 			path: "src/example.ts",
 			status: "modified",
+			reviewable: { kind: "ok" },
 			hunks: [
 				{
 					oldStart: 1,

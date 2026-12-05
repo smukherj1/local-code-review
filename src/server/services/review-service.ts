@@ -9,6 +9,8 @@ import {
 	type CompleteReviewResponse,
 	type CreateThreadRequest,
 	type DeleteCommentResponse,
+	type DiffFileQuery,
+	type DiffFileResponse,
 	type DiffResponse,
 	type FileContent,
 	type FileQuery,
@@ -79,6 +81,16 @@ export interface ReviewerService {
 	 * Serialized behind an in-process mutex so syncs never overlap.
 	 */
 	getDiff(): Promise<DiffResponse>;
+
+	/**
+	 * Loads the full unified diff hunks for a single collapsed file from a frozen snapshot
+	 * ("Load anyway", D4, D6).
+	 *
+	 * @param query - Snapshot tree SHA and workspace-relative file path.
+	 * @returns The file's resolved reviewability and hunks.
+	 * @throws {ServiceError} `"base-missing"` if Base was pruned, or `"not-found"` if the path is not in the diff.
+	 */
+	getDiffFile(query: DiffFileQuery): Promise<DiffFileResponse>;
 
 	/**
 	 * Reads a file's content from the requested `snapshot` (`side === "work"`) or the active
@@ -279,6 +291,7 @@ export function createReviewService(
 		getState: () => loadReviewerState(store),
 		getDiff: () =>
 			runSyncExclusive(() => computeDiff(store, vcs, loadedDiffCache)),
+		getDiffFile: (query) => loadDiffFile(store, vcs, loadedDiffCache, query),
 		readFile: (query) => readSnapshotFile(store, vcs, query),
 		createThread: (input) =>
 			createThreadWithReview(
@@ -405,7 +418,59 @@ async function computeDiff(
 		snapshot: diff.snapshot,
 		diff: diff.diff,
 		conflicts: diff.conflicts,
+		untrackedOverflow: diff.untrackedOverflow,
 		positions,
+	};
+}
+
+/**
+ * Loads full unified hunks for one collapsed file from a frozen snapshot ("Load anyway", D4, D6).
+ */
+async function loadDiffFile(
+	store: Store,
+	vcs: Vcs,
+	loadedDiffCache: LoadedDiffCache,
+	query: DiffFileQuery,
+): Promise<DiffFileResponse> {
+	const review = store.getActiveReview();
+	const base =
+		review !== null
+			? review.baseSha
+			: (loadedDiffCache.current?.base ?? (await vcs.currentBase()));
+	const baseAvailable = await vcs.baseExists(base);
+	if (!baseAvailable) {
+		throw new ServiceError(
+			"base-missing",
+			`Base "${base}" no longer exists in this repository; reload the diff.`,
+		);
+	}
+	const cachedBasePath =
+		loadedDiffCache.current?.base === base
+			? loadedDiffCache.current.basePaths.get(query.path)
+			: undefined;
+	const oldPath =
+		cachedBasePath !== undefined &&
+		cachedBasePath !== null &&
+		cachedBasePath !== query.path
+			? cachedBasePath
+			: undefined;
+
+	const fileDiff = await vcs.diffFile(
+		base,
+		query.snapshot,
+		query.path,
+		oldPath,
+	);
+	if (fileDiff === null) {
+		throw new ServiceError(
+			"not-found",
+			`File "${query.path}" was not found in snapshot diff.`,
+		);
+	}
+	return {
+		path: fileDiff.path,
+		reviewable: fileDiff.reviewable,
+		hunks: fileDiff.hunks,
 	};
 }
 
@@ -428,6 +493,26 @@ async function syncAndRelocate(store: Store, vcs: Vcs): Promise<SyncResult> {
 	const initialLineThreads = store.listThreads(review.id).filter(isLineThread);
 	if (initialLineThreads.length === 0) {
 		return { diff, review, positions: {}, snapshotFiles: new Map() };
+	}
+
+	// When untracked overflow stopped sync before creating a snapshot tree, preserve existing
+	// Thread positions instead of running relocation against an empty snapshot (D4).
+	if (diff.untrackedOverflow) {
+		const existingPositions: Record<string, ThreadPosition> = {};
+		for (const thread of initialLineThreads) {
+			existingPositions[String(thread.id)] = {
+				path: thread.curPath,
+				start: thread.curStart,
+				end: thread.curEnd,
+				outdated: thread.outdated,
+			};
+		}
+		return {
+			diff,
+			review,
+			positions: existingPositions,
+			snapshotFiles: new Map(),
+		};
 	}
 
 	const candidatePaths = collectRelocationCandidatePaths(
@@ -529,7 +614,7 @@ async function readSnapshotCandidateFiles(
 ): Promise<Map<string, string | null>> {
 	const files = new Map<string, string | null>();
 	for (const filePath of candidatePaths) {
-		const content = await vcs.readFile(snapshot, filePath);
+		const content = await vcs.readFile(snapshot, filePath, { force: true });
 		files.set(filePath, content.kind === "text" ? content.text : null);
 	}
 	return files;
@@ -570,12 +655,13 @@ async function readSnapshotFile(
 	vcs: Vcs,
 	query: FileQuery,
 ): Promise<FileContent> {
+	const options = { force: query.force === true };
 	if (query.side === "work") {
-		return vcs.readFile(query.snapshot, query.path);
+		return vcs.readFile(query.snapshot, query.path, options);
 	}
 	const review = store.getActiveReview();
 	const base = review !== null ? review.baseSha : await vcs.currentBase();
-	return vcs.readFile(base, query.path);
+	return vcs.readFile(base, query.path, options);
 }
 
 /**
@@ -650,7 +736,7 @@ async function resolveBasePathForNewThread(
 	) {
 		return loadedDiffCache.current.basePaths.get(input.path) ?? null;
 	}
-	const baseContent = await vcs.readFile(baseSha, input.path);
+	const baseContent = await vcs.readFile(baseSha, input.path, { force: true });
 	return baseContent.kind === "missing" ? null : input.path;
 }
 
@@ -1435,7 +1521,9 @@ async function readAuthorThreadCode(
 	const cacheKey = `${treeish}:${thread.curPath}`;
 	let fileLines = linesCache.get(cacheKey);
 	if (fileLines === undefined) {
-		const content = await vcs.readFile(treeish, thread.curPath);
+		const content = await vcs.readFile(treeish, thread.curPath, {
+			force: true,
+		});
 		fileLines = content.kind === "text" ? splitFileLines(content.text) : null;
 		linesCache.set(cacheKey, fileLines);
 	}

@@ -1,4 +1,79 @@
 /**
+ * Maximum file blob size in bytes (1 MiB) before a text file is collapsed by default (D4).
+ */
+export const MAX_FILE_BYTES = 1024 * 1024;
+
+/**
+ * Maximum line count before a text file is collapsed by default (D4).
+ */
+export const MAX_FILE_LINES = 20_000;
+
+/**
+ * Maximum number of untracked, non-ignored files allowed before a sync stops early (D4).
+ */
+export const MAX_UNTRACKED = 5_000;
+
+/**
+ * Built-in basenames of package-manager lockfiles collapsed by default (D4).
+ */
+export const LOCKFILE_NAMES: readonly string[] = [
+	"package-lock.json",
+	"npm-shrinkwrap.json",
+	"yarn.lock",
+	"pnpm-lock.yaml",
+	"bun.lock",
+	"bun.lockb",
+	"Cargo.lock",
+	"Gemfile.lock",
+	"poetry.lock",
+	"Pipfile.lock",
+	"uv.lock",
+	"composer.lock",
+	"go.sum",
+	"flake.lock",
+	"Podfile.lock",
+	"Package.resolved",
+	"mix.lock",
+	"pubspec.lock",
+	"deno.lock",
+];
+
+/**
+ * Built-in filename/path patterns recognised as generated artifacts and collapsed by default (D4).
+ */
+export const GENERATED_FILE_PATTERNS: readonly RegExp[] = [
+	/\.min\.(?:[cm]?js|css)$/i,
+	/\.(?:bundle|chunk)\.[cm]?js$/i,
+	/\.(?:[cm]?js|css|d\.ts)\.map$/i,
+	/\.pb\.(?:go|ts|js|cc|h|java|rb)$/i,
+	/_pb2?\.py$/i,
+	/_pb\.[cm]?[jt]s$/i,
+	/\.generated\.[^/]+$/i,
+	/\.gen\.(?:go|ts|js|rs|cs|java)$/i,
+	/\.g\.dart$/i,
+	/\.snap$/i,
+];
+
+/**
+ * Reason a changed text file's hunks are collapsed by default in `GET ui/diff` (D4).
+ * - `"large"`: File exceeds `MAX_FILE_BYTES` or `MAX_FILE_LINES`.
+ * - `"generated"`: File path matches a built-in generated-file pattern.
+ * - `"lockfile"`: File basename matches a built-in lockfile name.
+ */
+export type CollapsedReason = "large" | "generated" | "lockfile";
+
+/**
+ * Reviewability classification attached to each `FileDiff` entry (D4).
+ * - `"ok"`: Normal reviewable text diff; hunks are included.
+ * - `"binary"`: Binary or invalid UTF-8 file ("changed, not reviewable"); hunks are omitted.
+ * - `"collapsed"`: Collapsed by default with `reason`; hunks are omitted until loaded on demand.
+ */
+export type FileReviewability =
+	| { readonly kind: "ok" }
+	| { readonly kind: "binary" }
+	| { readonly kind: "collapsed"; readonly reason: CollapsedReason };
+
+/**
  * Git object SHA (40 hex characters for SHA-1 or 64 hex characters for SHA-256).
  */
 export type Sha = string;
@@ -129,9 +204,11 @@ export type FileDiff = {
 	readonly oldPath?: string;
 	/** High-level change classification for the file. */
 	readonly status: FileDiffStatus;
+	/** Reviewability classification deciding whether hunks are shown, collapsed, or binary (D4). */
+	readonly reviewable: FileReviewability;
 	/** Submodule pointer change details; present only when `status === "submodule"`. */
 	readonly submodule?: SubmoduleChange;
-	/** Parsed unified diff hunks (empty for pure renames, mode-only changes, empty files, or binary files). */
+	/** Parsed unified diff hunks (empty for pure renames, mode-only changes, empty, collapsed, or binary files). */
 	readonly hunks: readonly Hunk[];
 };
 
@@ -139,9 +216,11 @@ export type FileDiff = {
  * Content read for a path inside a specific Base or snapshot tree.
  * - `"text"`: Valid UTF-8 text without NUL bytes.
  * - `"binary"`: Blob contains NUL bytes or invalid UTF-8 sequences.
+ * - `"too-large"`: Blob exceeds `MAX_FILE_BYTES` or `MAX_FILE_LINES` and `force` was not set (D4).
  * - `"missing"`: Path does not exist as a blob in the requested tree (or is invalid).
  */
 export type FileContent =
 	| { readonly kind: "text"; readonly text: string }
 	| { readonly kind: "binary" }
+	| { readonly kind: "too-large" }
 	| { readonly kind: "missing" };

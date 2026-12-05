@@ -1,10 +1,30 @@
 import { chmod, copyFile, mkdir, rm, stat, utimes } from "node:fs/promises";
 import path from "node:path";
-import type { FileContent, Sha } from "../../../shared/index.js";
+import {
+	type FileContent,
+	type FileDiff,
+	type FileReviewability,
+	MAX_FILE_BYTES,
+	MAX_FILE_LINES,
+	MAX_UNTRACKED,
+	type Sha,
+} from "../../../shared/index.js";
 import { parseGitDiff } from "./diff-parser.js";
 import { buildWorkspaceGitEnv, runGit } from "./git-exec.js";
 import {
+	classifyPathCollapsedReason,
+	countNullSeparatedEntries,
+	countTextLines,
+	inspectCatFileBatchBlobs,
+	isZeroSha,
+	parseCatFileBatchSizes,
+	parseNumstatBinaryPaths,
+	parseRawDiffZ,
+	type RawDiffEntry,
+} from "./reviewability.js";
+import {
 	type DiffSnapshot,
+	type ReadFileOptions,
 	type Vcs,
 	VcsError,
 	type Workspace,
@@ -30,6 +50,21 @@ const UTF8_STRICT_DECODER = new TextDecoder("utf-8", {
 
 /** Characters disallowed in git treeish identifiers passed to `git cat-file` / `git ls-tree`. */
 const INVALID_TREEISH_PATTERN = /[\s\0:]/;
+
+/** Maximum number of pathspecs passed to a single `git diff` invocation when filtering collapsed files. */
+const DIFF_PATHSPEC_CHUNK_SIZE = 200;
+
+/** Common `git diff` arguments ensuring deterministic, uncolored unified patches with rename detection. */
+const BASE_DIFF_ARGS = [
+	"diff",
+	"-M",
+	"--no-color",
+	"--no-ext-diff",
+	"--no-textconv",
+	"--src-prefix=a/",
+	"--dst-prefix=b/",
+	"--no-relative",
+] as const;
 
 /**
  * Creates a git-backed `Vcs` adapter for `workspace` using `dataDir` for private scratch index
@@ -80,8 +115,10 @@ export async function createGitVcs(
 				gitEnv,
 				base,
 			),
-		readFile: (treeish, filePath) =>
-			readBlobFromTree(workspace, gitEnv, treeish, filePath),
+		diffFile: (base, snapshot, filePath, oldPath) =>
+			diffSingleFile(workspace, gitEnv, base, snapshot, filePath, oldPath),
+		readFile: (treeish, filePath, options) =>
+			readBlobFromTree(workspace, gitEnv, treeish, filePath, options),
 		listFiles: (snapshot) => listTreeFiles(workspace, gitEnv, snapshot),
 		ignoredDirs: () => listIgnoredDirs(workspace, gitEnv),
 	};
@@ -217,6 +254,19 @@ async function syncWorkspaceSnapshot(
 	// Read unmerged conflict paths from the copied index before `git add -A` resolves stages to 0 (D5).
 	const conflicts = await listUnmergedConflicts(workspace, gitEnv);
 
+	// Guard against runaway untracked trees (e.g. missing `.gitignore`) before staging blobs (D4).
+	const untrackedCount = await countUntrackedFiles(workspace, gitEnv);
+	if (untrackedCount > MAX_UNTRACKED) {
+		return {
+			base,
+			snapshot: "",
+			diff: { kind: "ok", files: [] },
+			renames: new Map(),
+			conflicts,
+			untrackedOverflow: true,
+		};
+	}
+
 	const addResult = await runGit(["add", "-A"], {
 		cwd: workspace.path,
 		env: gitEnv,
@@ -259,37 +309,16 @@ async function syncWorkspaceSnapshot(
 			diff: { kind: "base-missing" },
 			renames: new Map(),
 			conflicts,
+			untrackedOverflow: false,
 		};
 	}
 
-	const diffResult = await runGit(
-		[
-			"diff",
-			"-M",
-			"-z",
-			"--no-color",
-			"--no-ext-diff",
-			"--no-textconv",
-			"--src-prefix=a/",
-			"--dst-prefix=b/",
-			"--no-relative",
-			base,
-			snapshot,
-		],
-		{
-			cwd: workspace.path,
-			env: gitEnv,
-		},
+	const files = await computeClassifiedDiffFiles(
+		workspace,
+		gitEnv,
+		base,
+		snapshot,
 	);
-	if (diffResult.exitCode !== 0) {
-		const stderr = diffResult.stderr.toString("utf8").trim();
-		throw new VcsError(
-			"git-failed",
-			`git diff ${base} ${snapshot} failed in "${workspace.path}" (exit ${diffResult.exitCode})${stderr ? `: ${stderr}` : ""}.`,
-		);
-	}
-
-	const files = parseGitDiff(diffResult.stdout.toString("utf8"));
 	const renames = new Map<string, string>();
 	for (const file of files) {
 		if (file.status === "renamed" && file.oldPath !== undefined) {
@@ -303,7 +332,441 @@ async function syncWorkspaceSnapshot(
 		diff: { kind: "ok", files },
 		renames,
 		conflicts,
+		untrackedOverflow: false,
 	};
+}
+
+/**
+ * Counts untracked, non-ignored files in the working tree before `git add -A` (D4).
+ */
+async function countUntrackedFiles(
+	workspace: Workspace,
+	gitEnv: NodeJS.ProcessEnv,
+): Promise<number> {
+	const result = await runGit(
+		["ls-files", "--others", "--exclude-standard", "-z"],
+		{
+			cwd: workspace.path,
+			env: gitEnv,
+		},
+	);
+	if (result.exitCode !== 0) {
+		const stderr = result.stderr.toString("utf8").trim();
+		throw new VcsError(
+			"git-failed",
+			`git ls-files --others failed in "${workspace.path}" (exit ${result.exitCode})${stderr ? `: ${stderr}` : ""}.`,
+		);
+	}
+	return countNullSeparatedEntries(result.stdout);
+}
+
+/**
+ * Computes `FileDiff` entries between `base` and `snapshot`, classifying binary, lockfile,
+ * generated, and large files before generating unified hunks only for reviewable `"ok"` files (D4).
+ */
+async function computeClassifiedDiffFiles(
+	workspace: Workspace,
+	gitEnv: NodeJS.ProcessEnv,
+	base: Sha,
+	snapshot: Sha,
+): Promise<FileDiff[]> {
+	const [rawResult, numstatResult] = await Promise.all([
+		runGit(["diff", "-M", "--raw", "--no-abbrev", "-z", base, snapshot], {
+			cwd: workspace.path,
+			env: gitEnv,
+		}),
+		runGit(["diff", "-M", "--numstat", "-z", base, snapshot], {
+			cwd: workspace.path,
+			env: gitEnv,
+		}),
+	]);
+	if (rawResult.exitCode !== 0) {
+		const stderr = rawResult.stderr.toString("utf8").trim();
+		throw new VcsError(
+			"git-failed",
+			`git diff --raw ${base} ${snapshot} failed in "${workspace.path}" (exit ${rawResult.exitCode})${stderr ? `: ${stderr}` : ""}.`,
+		);
+	}
+	if (numstatResult.exitCode !== 0) {
+		const stderr = numstatResult.stderr.toString("utf8").trim();
+		throw new VcsError(
+			"git-failed",
+			`git diff --numstat ${base} ${snapshot} failed in "${workspace.path}" (exit ${numstatResult.exitCode})${stderr ? `: ${stderr}` : ""}.`,
+		);
+	}
+
+	const rawEntries = parseRawDiffZ(rawResult.stdout);
+	if (rawEntries.length === 0) {
+		return [];
+	}
+
+	const numstatBinaryPaths = parseNumstatBinaryPaths(numstatResult.stdout);
+	const reviewabilityMap = await classifyRawEntries(
+		workspace,
+		gitEnv,
+		rawEntries,
+		numstatBinaryPaths,
+	);
+
+	const okEntries = rawEntries.filter(
+		(entry) => reviewabilityMap.get(entry.path)?.kind === "ok",
+	);
+	const parsedByPath = await fetchPatchesForOkEntries(
+		workspace,
+		gitEnv,
+		base,
+		snapshot,
+		okEntries,
+		okEntries.length === rawEntries.length,
+	);
+
+	return rawEntries.map((entry) => {
+		const reviewable = reviewabilityMap.get(entry.path) ?? { kind: "ok" };
+		if (reviewable.kind !== "ok") {
+			return buildCollapsedOrBinaryFileDiff(entry, reviewable);
+		}
+		const parsed = parsedByPath.get(entry.path);
+		if (parsed !== undefined) {
+			return { ...parsed, reviewable };
+		}
+		return buildCollapsedOrBinaryFileDiff(entry, reviewable);
+	});
+}
+
+/**
+ * Classifies each `RawDiffEntry` as `"ok"`, `"binary"`, or `"collapsed"` (`lockfile`, `generated`,
+ * or `large`) using numstat, path patterns, batch size checks, and strict UTF-8 / line-count checks.
+ */
+async function classifyRawEntries(
+	workspace: Workspace,
+	gitEnv: NodeJS.ProcessEnv,
+	rawEntries: readonly RawDiffEntry[],
+	numstatBinaryPaths: ReadonlySet<string>,
+): Promise<Map<string, FileReviewability>> {
+	const results = new Map<string, FileReviewability>();
+	const sizeCheckCandidates: RawDiffEntry[] = [];
+
+	for (const entry of rawEntries) {
+		if (entry.status === "submodule" || entry.status === "symlink") {
+			results.set(entry.path, { kind: "ok" });
+			continue;
+		}
+		if (numstatBinaryPaths.has(entry.path)) {
+			results.set(entry.path, { kind: "binary" });
+			continue;
+		}
+		const pathReason = classifyPathCollapsedReason(entry.path);
+		if (pathReason !== null) {
+			results.set(entry.path, { kind: "collapsed", reason: pathReason });
+			continue;
+		}
+		sizeCheckCandidates.push(entry);
+	}
+
+	if (sizeCheckCandidates.length === 0) {
+		return results;
+	}
+
+	const blobSizes = await batchCheckBlobSizes(
+		workspace,
+		gitEnv,
+		collectUniqueBlobShas(sizeCheckCandidates),
+	);
+
+	const contentCheckCandidates: RawDiffEntry[] = [];
+	for (const entry of sizeCheckCandidates) {
+		const oldSize = isZeroSha(entry.oldSha)
+			? 0
+			: (blobSizes.get(entry.oldSha) ?? 0);
+		const newSize = isZeroSha(entry.newSha)
+			? 0
+			: (blobSizes.get(entry.newSha) ?? 0);
+		if (oldSize > MAX_FILE_BYTES || newSize > MAX_FILE_BYTES) {
+			results.set(entry.path, { kind: "collapsed", reason: "large" });
+		} else {
+			contentCheckCandidates.push(entry);
+		}
+	}
+
+	if (contentCheckCandidates.length === 0) {
+		return results;
+	}
+
+	const blobInspections = await batchInspectBlobs(
+		workspace,
+		gitEnv,
+		collectUniqueBlobShas(contentCheckCandidates),
+	);
+
+	for (const entry of contentCheckCandidates) {
+		const oldInfo = isZeroSha(entry.oldSha)
+			? undefined
+			: blobInspections.get(entry.oldSha);
+		const newInfo = isZeroSha(entry.newSha)
+			? undefined
+			: blobInspections.get(entry.newSha);
+		if (oldInfo?.binary === true || newInfo?.binary === true) {
+			results.set(entry.path, { kind: "binary" });
+		} else if (
+			(oldInfo?.lineCount ?? 0) > MAX_FILE_LINES ||
+			(newInfo?.lineCount ?? 0) > MAX_FILE_LINES
+		) {
+			results.set(entry.path, { kind: "collapsed", reason: "large" });
+		} else {
+			results.set(entry.path, { kind: "ok" });
+		}
+	}
+
+	return results;
+}
+
+/**
+ * Collects unique non-zero blob SHAs referenced by `entries`.
+ */
+function collectUniqueBlobShas(entries: readonly RawDiffEntry[]): Sha[] {
+	const shas = new Set<Sha>();
+	for (const entry of entries) {
+		if (!isZeroSha(entry.oldSha)) {
+			shas.add(entry.oldSha);
+		}
+		if (!isZeroSha(entry.newSha)) {
+			shas.add(entry.newSha);
+		}
+	}
+	return [...shas];
+}
+
+/**
+ * Queries blob byte sizes for `shas` in one `git cat-file --batch-check` call.
+ */
+async function batchCheckBlobSizes(
+	workspace: Workspace,
+	gitEnv: NodeJS.ProcessEnv,
+	shas: readonly Sha[],
+): Promise<Map<Sha, number>> {
+	if (shas.length === 0) {
+		return new Map();
+	}
+	const result = await runGit(
+		["cat-file", "--batch-check=%(objectname) %(objectsize)"],
+		{
+			cwd: workspace.path,
+			env: gitEnv,
+			stdin: `${shas.join("\n")}\n`,
+		},
+	);
+	if (result.exitCode !== 0) {
+		const stderr = result.stderr.toString("utf8").trim();
+		throw new VcsError(
+			"git-failed",
+			`git cat-file --batch-check failed in "${workspace.path}" (exit ${result.exitCode})${stderr ? `: ${stderr}` : ""}.`,
+		);
+	}
+	return parseCatFileBatchSizes(result.stdout);
+}
+
+/**
+ * Reads all candidate blobs (each already <= `MAX_FILE_BYTES`) in one `git cat-file --batch`
+ * call to detect invalid UTF-8 sequences and line counts exceeding `MAX_FILE_LINES`.
+ */
+async function batchInspectBlobs(
+	workspace: Workspace,
+	gitEnv: NodeJS.ProcessEnv,
+	shas: readonly Sha[],
+): Promise<Map<Sha, { readonly binary: boolean; readonly lineCount: number }>> {
+	if (shas.length === 0) {
+		return new Map();
+	}
+	const result = await runGit(["cat-file", "--batch"], {
+		cwd: workspace.path,
+		env: gitEnv,
+		stdin: `${shas.join("\n")}\n`,
+	});
+	if (result.exitCode !== 0) {
+		const stderr = result.stderr.toString("utf8").trim();
+		throw new VcsError(
+			"git-failed",
+			`git cat-file --batch failed in "${workspace.path}" (exit ${result.exitCode})${stderr ? `: ${stderr}` : ""}.`,
+		);
+	}
+	return inspectCatFileBatchBlobs(result.stdout);
+}
+
+/**
+ * Runs unified `git diff` only for reviewable `"ok"` entries, chunking pathspecs when needed.
+ */
+async function fetchPatchesForOkEntries(
+	workspace: Workspace,
+	gitEnv: NodeJS.ProcessEnv,
+	base: Sha,
+	snapshot: Sha,
+	okEntries: readonly RawDiffEntry[],
+	includeAllFiles: boolean,
+): Promise<Map<string, FileDiff>> {
+	const byPath = new Map<string, FileDiff>();
+	if (okEntries.length === 0) {
+		return byPath;
+	}
+
+	if (includeAllFiles) {
+		const parsed = await runUnifiedDiff(workspace, gitEnv, base, snapshot);
+		for (const file of parsed) {
+			byPath.set(file.path, file);
+		}
+		return byPath;
+	}
+
+	let chunk: string[] = [];
+	const flushChunk = async (): Promise<void> => {
+		if (chunk.length === 0) {
+			return;
+		}
+		const parsed = await runUnifiedDiff(
+			workspace,
+			gitEnv,
+			base,
+			snapshot,
+			chunk,
+		);
+		for (const file of parsed) {
+			byPath.set(file.path, file);
+		}
+		chunk = [];
+	};
+
+	for (const entry of okEntries) {
+		const needed = entry.oldPath !== undefined ? 2 : 1;
+		if (chunk.length + needed > DIFF_PATHSPEC_CHUNK_SIZE) {
+			await flushChunk();
+		}
+		if (entry.oldPath !== undefined) {
+			chunk.push(`:(literal)${entry.oldPath}`);
+		}
+		chunk.push(`:(literal)${entry.path}`);
+	}
+	await flushChunk();
+
+	return byPath;
+}
+
+/**
+ * Executes `git diff -M` with optional literal pathspecs and parses the unified patch output.
+ */
+async function runUnifiedDiff(
+	workspace: Workspace,
+	gitEnv: NodeJS.ProcessEnv,
+	base: Sha,
+	snapshot: Sha,
+	pathspecs?: readonly string[],
+): Promise<FileDiff[]> {
+	const args = [...BASE_DIFF_ARGS, base, snapshot];
+	if (pathspecs !== undefined && pathspecs.length > 0) {
+		args.push("--", ...pathspecs);
+	}
+	const result = await runGit(args, {
+		cwd: workspace.path,
+		env: gitEnv,
+	});
+	if (result.exitCode !== 0) {
+		const stderr = result.stderr.toString("utf8").trim();
+		throw new VcsError(
+			"git-failed",
+			`git diff ${base} ${snapshot} failed in "${workspace.path}" (exit ${result.exitCode})${stderr ? `: ${stderr}` : ""}.`,
+		);
+	}
+	return parseGitDiff(result.stdout.toString("utf8"));
+}
+
+/**
+ * Builds a hunk-free `FileDiff` from `--raw` metadata for binary or collapsed files.
+ */
+function buildCollapsedOrBinaryFileDiff(
+	entry: RawDiffEntry,
+	reviewable: FileReviewability,
+): FileDiff {
+	if (entry.status === "renamed" && entry.oldPath !== undefined) {
+		return {
+			path: entry.path,
+			oldPath: entry.oldPath,
+			status: "renamed",
+			reviewable,
+			hunks: [],
+		};
+	}
+	return {
+		path: entry.path,
+		status: entry.status,
+		reviewable,
+		hunks: [],
+	};
+}
+
+/**
+ * Computes unified diff hunks for a single changed file between `base` and `snapshot` ("Load anyway").
+ */
+async function diffSingleFile(
+	workspace: Workspace,
+	gitEnv: NodeJS.ProcessEnv,
+	base: Sha,
+	snapshot: Sha,
+	filePath: string,
+	oldPath?: string,
+): Promise<FileDiff | null> {
+	if (
+		!isValidTreeish(base) ||
+		!isValidTreeish(snapshot) ||
+		!isValidRepoRelativePath(filePath)
+	) {
+		return null;
+	}
+	if (oldPath !== undefined && !isValidRepoRelativePath(oldPath)) {
+		return null;
+	}
+
+	const pathspecs =
+		oldPath !== undefined && oldPath !== filePath
+			? [`:(literal)${oldPath}`, `:(literal)${filePath}`]
+			: [`:(literal)${filePath}`];
+	const parsed = await runUnifiedDiff(
+		workspace,
+		gitEnv,
+		base,
+		snapshot,
+		pathspecs,
+	);
+	const match = parsed.find((file) => file.path === filePath);
+	if (match === undefined) {
+		return null;
+	}
+	if (match.reviewable.kind === "binary") {
+		return match;
+	}
+	if (match.status === "submodule") {
+		return match;
+	}
+
+	// Verify UTF-8 validity even for >1 MiB files skipped by the initial batch inspection.
+	const baseSidePath = match.oldPath ?? match.path;
+	const [workContent, baseContent] = await Promise.all([
+		match.status === "deleted"
+			? Promise.resolve<FileContent>({ kind: "missing" })
+			: readBlobFromTree(workspace, gitEnv, snapshot, match.path, {
+					force: true,
+				}),
+		match.status === "added"
+			? Promise.resolve<FileContent>({ kind: "missing" })
+			: readBlobFromTree(workspace, gitEnv, base, baseSidePath, {
+					force: true,
+				}),
+	]);
+	if (workContent.kind === "binary" || baseContent.kind === "binary") {
+		return {
+			...match,
+			reviewable: { kind: "binary" },
+			hunks: [],
+		};
+	}
+	return { ...match, reviewable: { kind: "ok" } };
 }
 
 /**
@@ -386,19 +849,44 @@ async function resetScratchIndex(
 }
 
 /**
- * Reads a blob from `treeish:filePath` via `git cat-file`, classifying missing paths and binary blobs.
+ * Reads a blob from `treeish:filePath` via `git cat-file`, classifying missing paths, binary blobs,
+ * and large files exceeding `MAX_FILE_BYTES` or `MAX_FILE_LINES` unless `options?.force` is set.
  */
 async function readBlobFromTree(
 	workspace: Workspace,
 	gitEnv: NodeJS.ProcessEnv,
 	treeish: Sha,
 	filePath: string,
+	options?: ReadFileOptions,
 ): Promise<FileContent> {
 	if (!isValidTreeish(treeish) || !isValidRepoRelativePath(filePath)) {
 		return { kind: "missing" };
 	}
 
-	const result = await runGit(["cat-file", "blob", `${treeish}:${filePath}`], {
+	const force = options?.force === true;
+	const spec = `${treeish}:${filePath}`;
+	if (!force) {
+		const sizeResult = await runGit(["cat-file", "-s", spec], {
+			cwd: workspace.path,
+			env: gitEnv,
+		});
+		if (sizeResult.exitCode !== 0) {
+			const stderr = sizeResult.stderr.toString("utf8").trim();
+			if (isMissingBlobStderr(stderr)) {
+				return { kind: "missing" };
+			}
+			throw new VcsError(
+				"git-failed",
+				`git cat-file -s "${spec}" failed in "${workspace.path}" (exit ${sizeResult.exitCode})${stderr ? `: ${stderr}` : ""}.`,
+			);
+		}
+		const sizeBytes = Number(sizeResult.stdout.toString("utf8").trim());
+		if (Number.isFinite(sizeBytes) && sizeBytes > MAX_FILE_BYTES) {
+			return { kind: "too-large" };
+		}
+	}
+
+	const result = await runGit(["cat-file", "blob", spec], {
 		cwd: workspace.path,
 		env: gitEnv,
 	});
@@ -409,7 +897,7 @@ async function readBlobFromTree(
 		}
 		throw new VcsError(
 			"git-failed",
-			`git cat-file blob "${treeish}:${filePath}" failed in "${workspace.path}" (exit ${result.exitCode})${stderr ? `: ${stderr}` : ""}.`,
+			`git cat-file blob "${spec}" failed in "${workspace.path}" (exit ${result.exitCode})${stderr ? `: ${stderr}` : ""}.`,
 		);
 	}
 
@@ -419,6 +907,9 @@ async function readBlobFromTree(
 
 	try {
 		const text = UTF8_STRICT_DECODER.decode(result.stdout);
+		if (!force && countTextLines(text) > MAX_FILE_LINES) {
+			return { kind: "too-large" };
+		}
 		return { kind: "text", text };
 	} catch {
 		return { kind: "binary" };

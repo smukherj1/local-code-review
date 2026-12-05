@@ -11,6 +11,7 @@ import type {
 	CompleteReviewResponse,
 	CreateThreadRequest,
 	DeleteCommentResponse,
+	DiffFileResponse,
 	DiffResponse,
 	FileContentResponse,
 	PendingStatusChange,
@@ -27,6 +28,7 @@ import {
 	deleteComment,
 	editComment,
 	fetchDiff,
+	fetchDiffFile,
 	fetchFile,
 	fetchReviewState,
 	setPendingStatus,
@@ -48,8 +50,20 @@ export const UI_QUERY_KEYS = {
 	 * @param path - Workspace-relative file path (or `null` when none selected).
 	 * @param side - Diff side (`"base"` or `"work"`).
 	 */
-	file: (snapshot: string | null, path: string | null, side: Side) =>
-		["ui", "file", snapshot, path, side] as const,
+	file: (
+		snapshot: string | null,
+		path: string | null,
+		side: Side,
+		force = false,
+	) => ["ui", "file", snapshot, path, side, force] as const,
+	/**
+	 * Builds the cache key for `GET ui/diff/file` ("Load anyway").
+	 *
+	 * @param snapshot - Snapshot tree SHA (or `null`).
+	 * @param path - Workspace-relative file path (or `null`).
+	 */
+	diffFile: (snapshot: string | null, path: string | null) =>
+		["ui", "diff", "file", snapshot, path] as const,
 };
 
 /**
@@ -99,21 +113,46 @@ export function useFile(
 	snapshot: string | null,
 	path: string | null,
 	side: Side,
+	force = false,
 ): UseQueryResult<FileContentResponse> {
 	return useQuery({
-		queryKey: UI_QUERY_KEYS.file(snapshot, path, side),
+		queryKey: UI_QUERY_KEYS.file(snapshot, path, side, force),
 		queryFn: ({ signal }) => {
 			// Guard for type narrowing; TanStack Query only runs queryFn when `enabled` is true.
 			if (snapshot === null || path === null) {
 				throw new Error("Cannot fetch file without snapshot and path.");
 			}
-			return fetchFile(snapshot, path, side, signal);
+			return fetchFile(snapshot, path, side, signal, force);
 		},
 		enabled: snapshot !== null && path !== null,
 		staleTime: Number.POSITIVE_INFINITY,
 		refetchOnWindowFocus: false,
 		refetchOnReconnect: false,
 		retry: false,
+	});
+}
+
+/** Input variables for `useLoadDiffFile`. */
+export type LoadDiffFileVariables = {
+	/** Snapshot tree SHA from the loaded diff. */
+	readonly snapshot: string;
+	/** Workspace-relative path of the collapsed file to load. */
+	readonly path: string;
+};
+
+/**
+ * Mutation hook for loading hunks of a collapsed file on demand (`GET ui/diff/file`, "Load anyway").
+ *
+ * @returns TanStack Mutation result resolving to `DiffFileResponse`.
+ */
+export function useLoadDiffFile(): UseMutationResult<
+	DiffFileResponse,
+	Error,
+	LoadDiffFileVariables
+> {
+	return useMutation({
+		mutationFn: ({ snapshot, path }: LoadDiffFileVariables) =>
+			fetchDiffFile(snapshot, path),
 	});
 }
 

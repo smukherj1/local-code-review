@@ -1,6 +1,7 @@
 export { createGitVcs } from "./git-vcs.js";
 export type {
 	DiffSnapshot,
+	ReadFileOptions,
 	Vcs,
 	VcsErrorCode,
 	Workspace,

@@ -58,6 +58,7 @@ describe("parseGitDiff [unit]", () => {
 			{
 				path: "src/added.ts",
 				status: "added",
+				reviewable: { kind: "ok" },
 				hunks: [
 					{
 						oldStart: 0,
@@ -75,6 +76,7 @@ describe("parseGitDiff [unit]", () => {
 			{
 				path: "src/mod.ts",
 				status: "modified",
+				reviewable: { kind: "ok" },
 				hunks: [
 					{
 						oldStart: 1,
@@ -105,6 +107,7 @@ describe("parseGitDiff [unit]", () => {
 			{
 				path: "src/gone.ts",
 				status: "deleted",
+				reviewable: { kind: "ok" },
 				hunks: [
 					{
 						oldStart: 1,
@@ -120,6 +123,7 @@ describe("parseGitDiff [unit]", () => {
 				path: "src/new-name.ts",
 				oldPath: "src/old-name.ts",
 				status: "renamed",
+				reviewable: { kind: "ok" },
 				hunks: [
 					{
 						oldStart: 1,
@@ -165,6 +169,7 @@ describe("parseGitDiff [unit]", () => {
 			{
 				path: "café.txt",
 				status: "added",
+				reviewable: { kind: "ok" },
 				hunks: [
 					{
 						oldStart: 0,
@@ -180,12 +185,14 @@ describe("parseGitDiff [unit]", () => {
 				path: "plain.txt",
 				oldPath: 'quote"and\\slash\t🎉.txt',
 				status: "renamed",
+				reviewable: { kind: "ok" },
 				hunks: [],
 			},
 			{
 				path: "dir/naïve.txt",
 				oldPath: "plain name.txt",
 				status: "renamed",
+				reviewable: { kind: "ok" },
 				hunks: [],
 			},
 		]);
@@ -217,6 +224,7 @@ describe("parseGitDiff [unit]", () => {
 			{
 				path: "dir with spaces/foo b/bar.txt",
 				status: "modified",
+				reviewable: { kind: "ok" },
 				hunks: [
 					{
 						oldStart: 1,
@@ -234,6 +242,7 @@ describe("parseGitDiff [unit]", () => {
 			{
 				path: "über/λ.ts",
 				status: "added",
+				reviewable: { kind: "ok" },
 				hunks: [
 					{
 						oldStart: 0,
@@ -287,6 +296,7 @@ describe("parseGitDiff [unit]", () => {
 			{
 				path: "a.txt",
 				status: "modified",
+				reviewable: { kind: "ok" },
 				hunks: [
 					{
 						oldStart: 1,
@@ -305,6 +315,7 @@ describe("parseGitDiff [unit]", () => {
 			{
 				path: "b.txt",
 				status: "modified",
+				reviewable: { kind: "ok" },
 				hunks: [
 					{
 						oldStart: 1,
@@ -322,6 +333,7 @@ describe("parseGitDiff [unit]", () => {
 			{
 				path: "c.txt",
 				status: "modified",
+				reviewable: { kind: "ok" },
 				hunks: [
 					{
 						oldStart: 1,
@@ -364,9 +376,24 @@ describe("parseGitDiff [unit]", () => {
 		].join("\n");
 
 		expect(parseGitDiff(rawDiff)).toEqual([
-			{ path: "bin/run.sh", status: "modified", hunks: [] },
-			{ path: "empty.txt", status: "added", hunks: [] },
-			{ path: "logo.png", status: "added", hunks: [] },
+			{
+				path: "bin/run.sh",
+				status: "modified",
+				reviewable: { kind: "ok" },
+				hunks: [],
+			},
+			{
+				path: "empty.txt",
+				status: "added",
+				reviewable: { kind: "ok" },
+				hunks: [],
+			},
+			{
+				path: "logo.png",
+				status: "added",
+				reviewable: { kind: "binary" },
+				hunks: [],
+			},
 		]);
 	});
 
@@ -390,6 +417,7 @@ describe("parseGitDiff [unit]", () => {
 			{
 				path: "sample.patch",
 				status: "modified",
+				reviewable: { kind: "ok" },
 				hunks: [
 					{
 						oldStart: 1,
@@ -464,6 +492,7 @@ describe("parseGitDiff [unit]", () => {
 		expect(parsed[2]).toEqual({
 			path: "current",
 			status: "symlink",
+			reviewable: { kind: "ok" },
 			hunks: [
 				{
 					oldStart: 1,

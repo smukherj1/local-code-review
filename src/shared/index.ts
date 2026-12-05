@@ -35,15 +35,24 @@ export {
 	ServerDescriptor,
 } from "./api.js";
 export type {
+	CollapsedReason,
 	DiffLine,
 	DiffLineKind,
 	DiffResult,
 	FileContent,
 	FileDiff,
 	FileDiffStatus,
+	FileReviewability,
 	Hunk,
 	Sha,
 	SubmoduleChange,
+} from "./diff.js";
+export {
+	GENERATED_FILE_PATTERNS,
+	LOCKFILE_NAMES,
+	MAX_FILE_BYTES,
+	MAX_FILE_LINES,
+	MAX_UNTRACKED,
 } from "./diff.js";
 export type {
 	CommentState,
@@ -67,6 +76,8 @@ export type {
 	CompleteReviewResponse,
 	CreateThreadRequest,
 	DeleteCommentResponse,
+	DiffFileQuery,
+	DiffFileResponse,
 	DiffResponse,
 	EditCommentRequest,
 	FileContentResponse,
@@ -87,6 +98,7 @@ export {
 	CompleteReviewResponseSchema,
 	CreateThreadRequestSchema,
 	DeleteCommentResponseSchema,
+	DiffFileQuerySchema,
 	EditCommentRequestSchema,
 	FileQuerySchema,
 	PendingStatusChangeSchema,

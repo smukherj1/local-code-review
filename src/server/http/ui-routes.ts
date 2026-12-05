@@ -5,6 +5,7 @@ import {
 	API_PREFIX,
 	CompleteReviewRequestSchema,
 	CreateThreadRequestSchema,
+	DiffFileQuerySchema,
 	EditCommentRequestSchema,
 	FileQuerySchema,
 	SetPendingStatusRequestSchema,
@@ -36,11 +37,32 @@ export function registerUiRoutes(
 		return c.json(diff);
 	});
 
+	app.get(`${uiPrefix}/diff/file`, async (c) => {
+		const parsed = DiffFileQuerySchema.safeParse({
+			snapshot: c.req.query("snapshot"),
+			path: c.req.query("path"),
+		});
+		if (!parsed.success) {
+			return errorResponse(
+				c,
+				400,
+				"invalid-request",
+				"Invalid query parameters for ui/diff/file.",
+				parsed.error.issues,
+			);
+		}
+		const result = await review.reviewer.getDiffFile(parsed.data);
+		return c.json(result);
+	});
+
 	app.get(`${uiPrefix}/file`, async (c) => {
+		const rawForce = c.req.query("force");
+		const parsedForce = parseBooleanQueryParam(rawForce);
 		const parsed = FileQuerySchema.safeParse({
 			snapshot: c.req.query("snapshot"),
 			path: c.req.query("path"),
 			side: c.req.query("side"),
+			force: parsedForce,
 		});
 		if (!parsed.success) {
 			return errorResponse(
@@ -152,6 +174,23 @@ export function registerUiRoutes(
 	});
 
 	app.get(`${uiPrefix}/events`, (c) => handleUiEvents(c, bus));
+}
+
+/**
+ * Parses an optional boolean query flag (`"1"`/`"true"` -> `true`, `"0"`/`"false"` -> `false`,
+ * `undefined` -> `undefined`; any other string is returned as-is so Zod rejects it with 400).
+ */
+function parseBooleanQueryParam(value: string | undefined): unknown {
+	if (value === undefined) {
+		return undefined;
+	}
+	if (value === "1" || value === "true") {
+		return true;
+	}
+	if (value === "0" || value === "false") {
+		return false;
+	}
+	return value;
 }
 
 /**

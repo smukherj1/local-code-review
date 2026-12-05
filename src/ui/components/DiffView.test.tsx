@@ -48,6 +48,11 @@ vi.mock("../api/index.js", () => ({
 		isPending: false,
 		error: null,
 	})),
+	useLoadDiffFile: vi.fn(() => ({
+		mutateAsync: vi.fn(),
+		isPending: false,
+		error: null,
+	})),
 }));
 
 vi.mock("../events/index.js", () => ({
@@ -70,12 +75,16 @@ function querySuccess<T>(data: T) {
 }
 
 /** Builds a `DiffResponse` fixture containing the given files. */
-function makeDiffResponse(files: readonly FileDiff[]): DiffResponse {
+function makeDiffResponse(
+	files: readonly FileDiff[],
+	options?: { readonly untrackedOverflow?: boolean },
+): DiffResponse {
 	return {
 		base: "0000000000000000000000000000000000000001",
 		snapshot: "0000000000000000000000000000000000000002",
 		diff: { kind: "ok", files },
 		conflicts: [],
+		untrackedOverflow: options?.untrackedOverflow ?? false,
 		positions: {},
 	};
 }
@@ -98,6 +107,7 @@ describe("DiffView and App [unit]", () => {
 			{
 				path: "notes.txt",
 				status: "modified",
+				reviewable: { kind: "ok" },
 				hunks: [
 					{
 						oldStart: 10,
@@ -117,6 +127,7 @@ describe("DiffView and App [unit]", () => {
 			{
 				path: "second.txt",
 				status: "added",
+				reviewable: { kind: "ok" },
 				hunks: [
 					{
 						oldStart: 0,
@@ -183,6 +194,7 @@ describe("DiffView and App [unit]", () => {
 		const bigFile: FileDiff = {
 			path: "huge.txt",
 			status: "added",
+			reviewable: { kind: "ok" },
 			hunks: [
 				{
 					oldStart: 0,
@@ -210,5 +222,92 @@ describe("DiffView and App [unit]", () => {
 
 		expect(renderedRows.length).toBeGreaterThan(0);
 		expect(renderedRows.length).toBeLessThan(200);
+	});
+
+	it('renders a "Load anyway" button for collapsed files and "changed, not reviewable" for binary files', async () => {
+		// Setup: mock useDiff with one collapsed lockfile and one binary file, plus a
+		// mocked useLoadDiffFile mutation returning the lockfile's hunks when clicked.
+		// Expect: the collapsed file renders "Load anyway" and clicking it loads its hunks;
+		// switching to the binary file renders "changed, not reviewable".
+		const collapsedFile: FileDiff = {
+			path: "package-lock.json",
+			status: "modified",
+			reviewable: { kind: "collapsed", reason: "lockfile" },
+			hunks: [],
+		};
+		const binaryFile: FileDiff = {
+			path: "logo.png",
+			status: "added",
+			reviewable: { kind: "binary" },
+			hunks: [],
+		};
+		const mutateAsync = vi.fn().mockResolvedValue({
+			path: "package-lock.json",
+			reviewable: { kind: "ok" },
+			hunks: [
+				{
+					oldStart: 1,
+					oldLines: 1,
+					newStart: 1,
+					newLines: 1,
+					header: "",
+					lines: [
+						{ kind: "del", oldNo: 1, text: '"version": "1.0.0"' },
+						{ kind: "add", newNo: 1, text: '"version": "1.0.1"' },
+					],
+				},
+			],
+		});
+		vi.mocked(api.useLoadDiffFile).mockReturnValue({
+			mutateAsync,
+			isPending: false,
+			error: null,
+		} as unknown as ReturnType<typeof api.useLoadDiffFile>);
+		mockedUseDiff.mockReturnValue(
+			querySuccess(makeDiffResponse([collapsedFile, binaryFile])),
+		);
+		mockedUseReviewState.mockReturnValue(
+			querySuccess({
+				review: null,
+				threads: [],
+				waitingOnReviewer: 0,
+			}) as unknown as ReturnType<typeof api.useReviewState>,
+		);
+
+		render(<App />);
+
+		expect(screen.getByTestId("collapsed-file-notice")).toBeTruthy();
+		const loadButton = screen.getByRole("button", { name: "Load anyway" });
+		fireEvent.click(loadButton);
+
+		expect(mutateAsync).toHaveBeenCalledWith({
+			snapshot: "0000000000000000000000000000000000000002",
+			path: "package-lock.json",
+		});
+		expect(await screen.findByText('"version": "1.0.1"')).toBeTruthy();
+
+		fireEvent.click(screen.getByRole("button", { name: /logo\.png/ }));
+		const binaryNotice = screen.getByTestId("binary-file-notice");
+		expect(binaryNotice.textContent).toContain("changed, not reviewable");
+	});
+
+	it('renders the "did you forget a .gitignore?" banner when untrackedOverflow is true', () => {
+		// Setup: mock useDiff with untrackedOverflow=true and an empty file list.
+		// Expect: the untracked-overflow warning banner is rendered with the gitignore hint.
+		mockedUseDiff.mockReturnValue(
+			querySuccess(makeDiffResponse([], { untrackedOverflow: true })),
+		);
+		mockedUseReviewState.mockReturnValue(
+			querySuccess({
+				review: null,
+				threads: [],
+				waitingOnReviewer: 0,
+			}) as unknown as ReturnType<typeof api.useReviewState>,
+		);
+
+		render(<App />);
+
+		const banner = screen.getByTestId("untracked-overflow-banner");
+		expect(banner.textContent).toContain("did you forget a .gitignore?");
 	});
 });

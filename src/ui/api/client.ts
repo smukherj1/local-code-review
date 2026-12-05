@@ -6,6 +6,7 @@ import {
 	type CompleteReviewResponse,
 	type CreateThreadRequest,
 	type DeleteCommentResponse,
+	type DiffFileResponse,
 	type DiffResponse,
 	type EditCommentRequest,
 	ErrorBody,
@@ -100,13 +101,37 @@ export function fetchDiff(signal?: AbortSignal): Promise<DiffResponse> {
 }
 
 /**
+ * Fetches full unified diff hunks for a single collapsed file from a snapshot (`GET ui/diff/file`).
+ *
+ * @param snapshot - Snapshot tree SHA from the loaded diff.
+ * @param path - Workspace-relative path of the collapsed file.
+ * @param signal - Optional abort signal passed through to `fetch`.
+ * @returns Parsed `DiffFileResponse` containing the file's resolved reviewability and hunks.
+ * @throws {UiApiError} When the network request fails or the server returns a non-2xx status.
+ */
+export function fetchDiffFile(
+	snapshot: string,
+	path: string,
+	signal?: AbortSignal,
+): Promise<DiffFileResponse> {
+	const params = new URLSearchParams({ snapshot, path });
+	return requestUiJson<DiffFileResponse>(
+		`${UI_API_PREFIX}/diff/file?${params.toString()}`,
+		"GET",
+		`load diff for "${path}"`,
+		{ signal },
+	);
+}
+
+/**
  * Fetches full file content for one path from a specific Base or snapshot tree (`GET ui/file`).
  *
  * @param snapshot - Snapshot tree SHA from the loaded diff.
  * @param path - Workspace-relative file path to read.
  * @param side - Diff side (`"base"` or `"work"`) to read from.
  * @param signal - Optional abort signal passed through to `fetch`.
- * @returns Parsed `FileContentResponse` (`text`, `binary`, or `missing`).
+ * @param force - When `true`, sends `force=1` to bypass large-file limits (D4).
+ * @returns Parsed `FileContentResponse` (`text`, `binary`, `too-large`, or `missing`).
  * @throws {UiApiError} When the network request fails or the server returns a non-2xx status.
  */
 export function fetchFile(
@@ -114,8 +139,12 @@ export function fetchFile(
 	path: string,
 	side: Side,
 	signal?: AbortSignal,
+	force?: boolean,
 ): Promise<FileContentResponse> {
 	const params = new URLSearchParams({ snapshot, path, side });
+	if (force === true) {
+		params.set("force", "1");
+	}
 	return requestUiJson<FileContentResponse>(
 		`${UI_API_PREFIX}/file?${params.toString()}`,
 		"GET",

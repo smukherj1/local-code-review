@@ -1,4 +1,9 @@
-import type { DiffResult, FileContent, Sha } from "../../../shared/index.js";
+import type {
+	DiffResult,
+	FileContent,
+	FileDiff,
+	Sha,
+} from "../../../shared/index.js";
 
 /**
  * Machine-readable failure codes reported by the VCS adapter.
@@ -53,12 +58,12 @@ export type Workspace = {
 };
 
 /**
- * Frozen working-tree snapshot and diff computed against a Base tree/commit (D1, D5, D6, DS5, ADR 0006).
+ * Frozen working-tree snapshot and diff computed against a Base tree/commit (D1, D4, D5, D6, DS5, ADR 0006).
  */
 export type DiffSnapshot = {
 	/** Base commit SHA (or empty tree SHA in a repo with no commits) used for the diff. */
 	readonly base: Sha;
-	/** Immutable git tree SHA representing the working tree at the moment of the sync. */
+	/** Immutable git tree SHA representing the working tree at the moment of the sync (empty on overflow). */
 	readonly snapshot: Sha;
 	/** Diff outcome (`"ok"` with changed files, or `"base-missing"` when Base was pruned). */
 	readonly diff: DiffResult;
@@ -66,6 +71,16 @@ export type DiffSnapshot = {
 	readonly renames: ReadonlyMap<string, string>;
 	/** Sorted workspace-relative paths with unmerged index entries (`git ls-files -u -z`). */
 	readonly conflicts: readonly string[];
+	/** `true` when untracked non-ignored files exceed `MAX_UNTRACKED` and sync stopped before staging (D4). */
+	readonly untrackedOverflow: boolean;
+};
+
+/**
+ * Options controlling `Vcs.readFile()` size/line limit enforcement.
+ */
+export type ReadFileOptions = {
+	/** When `true`, bypasses `MAX_FILE_BYTES` and `MAX_FILE_LINES` limits (D4). */
+	readonly force?: boolean;
 };
 
 /**
@@ -101,14 +116,37 @@ export interface Vcs {
 	sync(base: Sha): Promise<DiffSnapshot>;
 
 	/**
+	 * Computes the full unified diff hunks for a single changed file between `base` and `snapshot`,
+	 * used by "Load anyway" on collapsed files (D4, D6).
+	 *
+	 * @param base - Base commit or empty-tree SHA.
+	 * @param snapshot - Frozen snapshot tree SHA returned by `sync()`.
+	 * @param filePath - Current workspace-relative path of the file.
+	 * @param oldPath - Optional Base-side path when the file was renamed.
+	 * @returns The `FileDiff` with hunks populated (or `binary` if non-UTF-8), or `null` if not in diff.
+	 * @throws {VcsError} If invoking git fails unexpectedly.
+	 */
+	diffFile(
+		base: Sha,
+		snapshot: Sha,
+		filePath: string,
+		oldPath?: string,
+	): Promise<FileDiff | null>;
+
+	/**
 	 * Reads a file blob at `filePath` from `treeish` without ever touching the working tree on disk.
 	 *
 	 * @param treeish - Commit, tree, or snapshot SHA to read from.
 	 * @param filePath - Workspace-relative repository path.
-	 * @returns `"text"`, `"binary"`, or `"missing"` content variant.
+	 * @param options - Optional flags (pass `{ force: true }` to bypass large-file limits).
+	 * @returns `"text"`, `"binary"`, `"too-large"`, or `"missing"` content variant.
 	 * @throws {VcsError} If invoking git fails unexpectedly.
 	 */
-	readFile(treeish: Sha, filePath: string): Promise<FileContent>;
+	readFile(
+		treeish: Sha,
+		filePath: string,
+		options?: ReadFileOptions,
+	): Promise<FileContent>;
 
 	/**
 	 * Lists every file path present in the given `snapshot` tree (tracked plus untracked non-ignored).

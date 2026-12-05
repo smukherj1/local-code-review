@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type {
 	CreateThreadRequest,
+	DiffFileResponse,
 	PendingStatusChange,
 	ThreadDto,
 	ThreadPosition,
@@ -15,6 +16,7 @@ import {
 	useDeleteComment,
 	useDiff,
 	useEditComment,
+	useLoadDiffFile,
 	useReviewState,
 	useSetPendingStatus,
 	useSubmitReview,
@@ -52,8 +54,15 @@ export function App() {
 	const clearPendingStatusMutation = useClearPendingStatus();
 	const submitMutation = useSubmitReview();
 	const completeReviewMutation = useCompleteReview();
+	const loadDiffFileMutation = useLoadDiffFile();
 
 	const [selectedPath, setSelectedPath] = useState<string | null>(null);
+	const [loadedDiffFiles, setLoadedDiffFiles] = useState<
+		Record<string, DiffFileResponse>
+	>({});
+	const [loadCollapsedError, setLoadCollapsedError] = useState<string | null>(
+		null,
+	);
 	const [completeDialog, setCompleteDialog] = useState<{
 		readonly openThreadIds: readonly number[];
 		readonly draftCount: number;
@@ -66,21 +75,32 @@ export function App() {
 	}, [waitingOnReviewer]);
 
 	const diffPayload = diffQuery.data?.diff;
+	const snapshotSha = diffQuery.data?.snapshot ?? "";
 	const files = diffPayload?.kind === "ok" ? diffPayload.files : [];
 	const conflicts = diffQuery.data?.conflicts ?? [];
+	const untrackedOverflow = diffQuery.data?.untrackedOverflow ?? false;
 	const isBaseMissing = diffPayload?.kind === "base-missing";
 	const selectedFile = useMemo(() => {
 		if (files.length === 0) {
 			return null;
 		}
-		if (selectedPath !== null) {
-			const match = files.find((file) => file.path === selectedPath);
-			if (match !== undefined) {
-				return match;
-			}
+		const baseSelected =
+			selectedPath !== null
+				? (files.find((file) => file.path === selectedPath) ?? files[0] ?? null)
+				: (files[0] ?? null);
+		if (baseSelected === null) {
+			return null;
 		}
-		return files[0] ?? null;
-	}, [files, selectedPath]);
+		const loaded = loadedDiffFiles[`${snapshotSha}:${baseSelected.path}`];
+		if (loaded === undefined) {
+			return baseSelected;
+		}
+		return {
+			...baseSelected,
+			reviewable: loaded.reviewable,
+			hunks: loaded.hunks,
+		};
+	}, [files, selectedPath, loadedDiffFiles, snapshotSha]);
 
 	const allThreads = reviewStateQuery.data?.threads ?? [];
 	const draftCount = useMemo(
@@ -196,7 +216,29 @@ export function App() {
 		// Clear the banner flag before starting the refetch so any disk-changed event
 		// arriving while the reload is in flight brings the banner back (DESIGN §7).
 		setDiskChanged(false);
+		setLoadCollapsedError(null);
 		void diffQuery.refetch();
+	};
+
+	const handleLoadAnyway = async (filePath: string): Promise<void> => {
+		if (snapshotSha.length === 0) {
+			return;
+		}
+		setLoadCollapsedError(null);
+		try {
+			const loaded = await loadDiffFileMutation.mutateAsync({
+				snapshot: snapshotSha,
+				path: filePath,
+			});
+			setLoadedDiffFiles((prev) => ({
+				...prev,
+				[`${snapshotSha}:${filePath}`]: loaded,
+			}));
+		} catch (error) {
+			setLoadCollapsedError(
+				error instanceof Error ? error.message : "Failed to load file diff.",
+			);
+		}
 	};
 
 	return (
@@ -248,6 +290,7 @@ export function App() {
 			<RepoStateBanners
 				conflicts={conflicts}
 				baseMissing={isBaseMissing}
+				untrackedOverflow={untrackedOverflow}
 				base={diffQuery.data?.base}
 			/>
 
@@ -320,6 +363,9 @@ export function App() {
 							onClearPendingStatus={handleClearPendingStatus}
 							isBusy={isThreadMutationBusy}
 							createError={createError}
+							onLoadAnyway={handleLoadAnyway}
+							isLoadingCollapsed={loadDiffFileMutation.isPending}
+							loadCollapsedError={loadCollapsedError}
 						/>
 					)}
 				</main>

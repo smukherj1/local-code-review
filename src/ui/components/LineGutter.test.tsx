@@ -22,6 +22,7 @@ describe("LineGutter shift-click range snapping [unit]", () => {
 		const file: FileDiff = {
 			path: "snap.ts",
 			status: "modified",
+			reviewable: { kind: "ok" },
 			hunks: [
 				{
 					oldStart: 10,

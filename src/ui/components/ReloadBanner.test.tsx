@@ -56,6 +56,7 @@ function makeDiff(snapshot: string): DiffResponse {
 		snapshot,
 		diff: { kind: "ok", files: [] },
 		conflicts: [],
+		untrackedOverflow: false,
 		positions: {},
 	};
 }

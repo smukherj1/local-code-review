@@ -1,5 +1,10 @@
 import { z } from "zod";
-import type { DiffResult, FileContent } from "./diff.js";
+import type {
+	DiffResult,
+	FileContent,
+	FileReviewability,
+	Hunk,
+} from "./diff.js";
 
 /**
  * Invalidation event published on the server EventBus and streamed over `GET ui/events` (DESIGN §5.2).
@@ -182,14 +187,37 @@ export type ThreadPosition = z.infer<typeof ThreadPositionSchema>;
 export type DiffResponse = {
 	/** Base commit or empty-tree SHA used for this diff. */
 	readonly base: string;
-	/** Snapshot tree SHA representing the working tree at the moment of sync. */
+	/** Snapshot tree SHA representing the working tree at the moment of sync (empty when `untrackedOverflow` is `true`). */
 	readonly snapshot: string;
 	/** Diff outcome (`"ok"` with changed files, or `"base-missing"` if Base was pruned) (DS5). */
 	readonly diff: DiffResult;
 	/** Workspace-relative paths with unmerged index entries (merge/rebase conflicts) (D5). */
 	readonly conflicts: readonly string[];
+	/** `true` when untracked non-ignored files exceed `MAX_UNTRACKED` and sync stopped before staging (D4). */
+	readonly untrackedOverflow: boolean;
 	/** Relocated positions of all Line Threads keyed by stringified Thread id. */
 	readonly positions: Readonly<Record<string, ThreadPosition>>;
+};
+
+/** Query parameters for `GET ui/diff/file` ("Load anyway" for a collapsed file). */
+export const DiffFileQuerySchema = z.object({
+	/** Snapshot tree SHA returned by `GET ui/diff`. */
+	snapshot: z.string().min(1),
+	/** Workspace-relative path of the collapsed file to load. */
+	path: z.string().min(1),
+});
+
+/** `GET ui/diff/file` query parameters; see `DiffFileQuerySchema`. */
+export type DiffFileQuery = z.infer<typeof DiffFileQuerySchema>;
+
+/** Response of `GET ui/diff/file` returning hunks for one collapsed file from a snapshot (D4, D6). */
+export type DiffFileResponse = {
+	/** Workspace-relative path of the loaded file. */
+	readonly path: string;
+	/** Resolved reviewability (`"ok"` when text hunks loaded, or `"binary"` if invalid UTF-8). */
+	readonly reviewable: FileReviewability;
+	/** Parsed unified diff hunks for the file against Base. */
+	readonly hunks: readonly Hunk[];
 };
 
 /** Query parameters for `GET ui/file`. */
@@ -200,6 +228,8 @@ export const FileQuerySchema = z.object({
 	path: z.string().min(1),
 	/** Diff side (`"base"` or `"work"`) to read from. */
 	side: SideSchema,
+	/** When `true` (`force=1`), bypasses `MAX_FILE_BYTES` and `MAX_FILE_LINES` limits (D4). */
+	force: z.boolean().optional(),
 });
 
 /** `GET ui/file` query parameters; see `FileQuerySchema`. */

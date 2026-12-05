@@ -1,3 +1,4 @@
+import { MAX_UNTRACKED } from "../../shared/index.js";
 import styles from "./RepoStateBanners.module.css";
 
 /** Props for `<RepoStateBanners>`. */
@@ -6,6 +7,8 @@ export type RepoStateBannersProps = {
 	readonly conflicts: readonly string[];
 	/** Whether the pinned Base tree is missing in git (DS5). */
 	readonly baseMissing: boolean;
+	/** Whether untracked non-ignored files exceeded `MAX_UNTRACKED` and sync stopped early (D4). */
+	readonly untrackedOverflow?: boolean;
 	/** Optional Base SHA shown in the base-missing banner. */
 	readonly base?: string;
 };
@@ -20,14 +23,32 @@ export type RepoStateBannersProps = {
 export function RepoStateBanners({
 	conflicts,
 	baseMissing,
+	untrackedOverflow = false,
 	base,
 }: RepoStateBannersProps) {
-	if (conflicts.length === 0 && !baseMissing) {
+	if (conflicts.length === 0 && !baseMissing && !untrackedOverflow) {
 		return null;
 	}
 
 	return (
 		<>
+			{untrackedOverflow && (
+				<div
+					className={`${styles.banner} ${styles.warningBanner}`}
+					role="alert"
+					data-testid="untracked-overflow-banner"
+				>
+					<span className={styles.title}>
+						Too many untracked files (over {MAX_UNTRACKED.toLocaleString()}) —
+						did you forget a <code>.gitignore</code>?
+					</span>
+					<span className={styles.detail}>
+						Sync paused before staging to avoid stalling. Ignore generated or
+						dependency directories, then click Reload.
+					</span>
+				</div>
+			)}
+
 			{conflicts.length > 0 && (
 				<div
 					className={`${styles.banner} ${styles.warningBanner}`}

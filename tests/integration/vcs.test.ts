@@ -452,6 +452,7 @@ describe("vcs [integration]", () => {
 				{
 					path: "café.txt",
 					status: "modified",
+					reviewable: { kind: "ok" },
 					hunks: [
 						{
 							oldStart: 1,
@@ -469,6 +470,7 @@ describe("vcs [integration]", () => {
 				{
 					path: "dir with spaces/notes.txt",
 					status: "modified",
+					reviewable: { kind: "ok" },
 					hunks: [
 						{
 							oldStart: 1,
@@ -486,6 +488,7 @@ describe("vcs [integration]", () => {
 				{
 					path: "script.sh",
 					status: "modified",
+					reviewable: { kind: "ok" },
 					hunks: [],
 				},
 			]);

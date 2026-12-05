@@ -2,6 +2,7 @@ export { UiApiError } from "./client.js";
 export {
 	type AddCommentVariables,
 	type EditCommentVariables,
+	type LoadDiffFileVariables,
 	type SetPendingStatusVariables,
 	UI_QUERY_KEYS,
 	useAddComment,
@@ -12,6 +13,7 @@ export {
 	useDiff,
 	useEditComment,
 	useFile,
+	useLoadDiffFile,
 	useReviewState,
 	useSetPendingStatus,
 	useSubmitReview,

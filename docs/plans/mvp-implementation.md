@@ -398,7 +398,7 @@ Mark each sub-milestone's status line `[x]` when it is done. Delete this file on
 
 ## M14: Reviewability limits
 
-- [ ] Status
+- [x] Status
 
 **APIs**
 - `FileDiff` gains `reviewable: { kind: "ok" } | { kind: "binary" } | { kind: "collapsed", reason: "large" | "generated" | "lockfile" }`. Collapsed files have no hunks.

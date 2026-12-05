@@ -57,6 +57,11 @@ vi.mock("./api/index.js", async () => {
 			isPending: false,
 			error: null,
 		})),
+		useLoadDiffFile: vi.fn(() => ({
+			mutateAsync: vi.fn(),
+			isPending: false,
+			error: null,
+		})),
 	};
 });
 
@@ -85,6 +90,7 @@ function makeFile(): FileDiff {
 	return {
 		path: "app.ts",
 		status: "modified",
+		reviewable: { kind: "ok" },
 		hunks: [
 			{
 				oldStart: 1,
@@ -124,6 +130,7 @@ describe("App document title and newly created Thread pinning [unit]", () => {
 			snapshot: "0000000000000000000000000000000000000002",
 			diff: { kind: "ok", files: [makeFile()] },
 			conflicts: [],
+			untrackedOverflow: false,
 			positions: {
 				"1": { path: "app.ts", start: 2, end: 2, outdated: false },
 			},
@@ -244,6 +251,7 @@ describe("App document title and newly created Thread pinning [unit]", () => {
 			snapshot: "0000000000000000000000000000000000000002",
 			diff: { kind: "ok", files: [makeFile()] },
 			conflicts: [],
+			untrackedOverflow: false,
 			positions: {},
 		};
 
@@ -320,6 +328,7 @@ describe("App document title and newly created Thread pinning [unit]", () => {
 			snapshot: "0000000000000000000000000000000000000002",
 			diff: { kind: "ok", files: [makeFile()] },
 			conflicts: [],
+			untrackedOverflow: false,
 			positions: {},
 		};
 		const mutateAsync = vi
@@ -448,6 +457,7 @@ describe("App document title and newly created Thread pinning [unit]", () => {
 				snapshot: "0000000000000000000000000000000000000002",
 				diff: { kind: "ok", files: [makeFile()] },
 				conflicts: ["app.ts", "other.ts"],
+				untrackedOverflow: false,
 				positions: {
 					"7": { path: "app.ts", start: 2, end: 2, outdated: false },
 				},
@@ -478,6 +488,7 @@ describe("App document title and newly created Thread pinning [unit]", () => {
 				snapshot: "0000000000000000000000000000000000000003",
 				diff: { kind: "base-missing" },
 				conflicts: [],
+				untrackedOverflow: false,
 				positions: {
 					"7": { path: "app.ts", start: 2, end: 2, outdated: false },
 				},

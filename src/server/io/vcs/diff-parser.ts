@@ -2,6 +2,7 @@ import type {
 	DiffLine,
 	FileDiff,
 	FileDiffStatus,
+	FileReviewability,
 	Hunk,
 	Sha,
 	SubmoduleChange,
@@ -51,6 +52,12 @@ const OLD_PATH_PREFIX = "--- ";
 
 /** Prefix giving the target-side path header line (`+++ b/...` or `+++ /dev/null`). */
 const NEW_PATH_PREFIX = "+++ ";
+
+/** Prefix emitted by git when a binary file changed without text hunks. */
+const BINARY_FILES_PREFIX = "Binary files ";
+
+/** Header emitted by git when producing a binary patch section. */
+const GIT_BINARY_PATCH_HEADER = "GIT binary patch";
 
 /** Git marker emitted after a line lacking a trailing newline character. */
 const NO_NEWLINE_MARKER = "\\ ";
@@ -130,6 +137,8 @@ type FileSectionState = {
 	isSubmodule: boolean;
 	/** Whether any extended header reported symbolic link mode `120000`. */
 	isSymlink: boolean;
+	/** Whether git reported this file as binary. */
+	isBinary: boolean;
 	/** Optional abbreviated old SHA from the `index <old>..<new>` header. */
 	indexOldSha?: string;
 	/** Optional abbreviated new SHA from the `index <old>..<new>` header. */
@@ -157,6 +166,7 @@ function parseFileSection(
 		status: "modified",
 		isSubmodule: false,
 		isSymlink: false,
+		isBinary: false,
 		hunks: [],
 	};
 
@@ -192,6 +202,13 @@ function parseFileSection(
  * Updates `state` from a single extended header or `---`/`+++` metadata line.
  */
 function applyExtendedHeaderLine(state: FileSectionState, line: string): void {
+	if (
+		line.startsWith(BINARY_FILES_PREFIX) ||
+		line === GIT_BINARY_PATCH_HEADER
+	) {
+		state.isBinary = true;
+		return;
+	}
 	if (line.startsWith(NEW_FILE_MODE_PREFIX)) {
 		state.status = "added";
 		recordEntryMode(state, line.slice(NEW_FILE_MODE_PREFIX.length).trim());
@@ -253,11 +270,15 @@ function applyExtendedHeaderLine(state: FileSectionState, line: string): void {
  * Converts accumulated `FileSectionState` into an immutable `FileDiff`.
  */
 function finalizeFileDiff(state: FileSectionState): FileDiff {
+	const reviewable: FileReviewability = state.isBinary
+		? { kind: "binary" }
+		: { kind: "ok" };
 	if (state.isSubmodule) {
 		const submodule = extractSubmoduleChange(state);
 		return {
 			path: state.status === "deleted" ? state.oldPath : state.newPath,
 			status: "submodule",
+			reviewable,
 			submodule,
 			hunks: state.hunks,
 		};
@@ -266,6 +287,7 @@ function finalizeFileDiff(state: FileSectionState): FileDiff {
 		return {
 			path: state.status === "deleted" ? state.oldPath : state.newPath,
 			status: "symlink",
+			reviewable,
 			hunks: state.hunks,
 		};
 	}
@@ -274,20 +296,23 @@ function finalizeFileDiff(state: FileSectionState): FileDiff {
 			path: state.renameTo ?? state.newPath,
 			oldPath: state.renameFrom ?? state.oldPath,
 			status: "renamed",
-			hunks: state.hunks,
+			reviewable,
+			hunks: state.isBinary ? [] : state.hunks,
 		};
 	}
 	if (state.status === "deleted") {
 		return {
 			path: state.oldPath,
 			status: "deleted",
-			hunks: state.hunks,
+			reviewable,
+			hunks: state.isBinary ? [] : state.hunks,
 		};
 	}
 	return {
 		path: state.newPath,
 		status: state.status,
-		hunks: state.hunks,
+		reviewable,
+		hunks: state.isBinary ? [] : state.hunks,
 	};
 }
 
