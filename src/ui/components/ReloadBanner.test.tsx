@@ -54,7 +54,8 @@ function makeDiff(snapshot: string): DiffResponse {
 	return {
 		base: "a".repeat(40),
 		snapshot,
-		files: [],
+		diff: { kind: "ok", files: [] },
+		conflicts: [],
 		positions: {},
 	};
 }

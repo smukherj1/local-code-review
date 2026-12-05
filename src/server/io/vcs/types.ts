@@ -1,4 +1,4 @@
-import type { FileContent, FileDiff, Sha } from "../../../shared/index.js";
+import type { DiffResult, FileContent, Sha } from "../../../shared/index.js";
 
 /**
  * Machine-readable failure codes reported by the VCS adapter.
@@ -53,17 +53,19 @@ export type Workspace = {
 };
 
 /**
- * Frozen working-tree snapshot and diff computed against a Base tree/commit (D1, D6, ADR 0006).
+ * Frozen working-tree snapshot and diff computed against a Base tree/commit (D1, D5, D6, DS5, ADR 0006).
  */
 export type DiffSnapshot = {
 	/** Base commit SHA (or empty tree SHA in a repo with no commits) used for the diff. */
 	readonly base: Sha;
 	/** Immutable git tree SHA representing the working tree at the moment of the sync. */
 	readonly snapshot: Sha;
-	/** Parsed file diffs between `base` and `snapshot`. */
-	readonly files: readonly FileDiff[];
+	/** Diff outcome (`"ok"` with changed files, or `"base-missing"` when Base was pruned). */
+	readonly diff: DiffResult;
 	/** Rename map from Base path to current working-tree path detected during this sync. */
 	readonly renames: ReadonlyMap<string, string>;
+	/** Sorted workspace-relative paths with unmerged index entries (`git ls-files -u -z`). */
+	readonly conflicts: readonly string[];
 };
 
 /**

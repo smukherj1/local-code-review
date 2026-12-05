@@ -403,7 +403,8 @@ async function computeDiff(
 	return {
 		base: diff.base,
 		snapshot: diff.snapshot,
-		files: diff.files,
+		diff: diff.diff,
+		conflicts: diff.conflicts,
 		positions,
 	};
 }
@@ -451,7 +452,7 @@ async function syncAndRelocate(store: Store, vcs: Vcs): Promise<SyncResult> {
 		const relocations = relocateAnchors(lineThreads.map(toAnchor), {
 			renames: diff.renames,
 			files: snapshotFiles,
-			baseAvailable: true,
+			baseAvailable: diff.diff.kind === "ok",
 		});
 		tx.setPositions(relocations);
 
@@ -478,7 +479,10 @@ function buildLoadedBasePathMap(
 	diff: DiffSnapshot,
 ): Map<string, string | null> {
 	const map = new Map<string, string | null>();
-	for (const file of diff.files) {
+	if (diff.diff.kind !== "ok") {
+		return map;
+	}
+	for (const file of diff.diff.files) {
 		if (file.status === "added") {
 			map.set(file.path, null);
 		} else if (file.status === "renamed") {

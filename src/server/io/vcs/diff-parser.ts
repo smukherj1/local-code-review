@@ -3,6 +3,8 @@ import type {
 	FileDiff,
 	FileDiffStatus,
 	Hunk,
+	Sha,
+	SubmoduleChange,
 } from "../../../shared/index.js";
 
 /** Header prefix introducing each per-file section in unified `git diff` output. */
@@ -13,6 +15,30 @@ const NEW_FILE_MODE_PREFIX = "new file mode ";
 
 /** Prefix marking a deleted file in git extended headers. */
 const DELETED_FILE_MODE_PREFIX = "deleted file mode ";
+
+/** Prefix giving the Base file mode when a file's mode changed. */
+const OLD_MODE_PREFIX = "old mode ";
+
+/** Prefix giving the working-tree file mode when a file's mode changed. */
+const NEW_MODE_PREFIX = "new mode ";
+
+/** Prefix giving the blob/gitlink index summary line (`index <old>..<new>[ <mode>]`). */
+const INDEX_HEADER_PREFIX = "index ";
+
+/** Git tree entry mode for a submodule (gitlink). */
+const SUBMODULE_MODE = "160000";
+
+/** Git tree entry mode for a symbolic link. */
+const SYMLINK_MODE = "120000";
+
+/** Prefix emitted by git in submodule diff hunk lines (`Subproject commit <sha>`). */
+const SUBPROJECT_COMMIT_PREFIX = "Subproject commit ";
+
+/** Number of hex characters shown per commit SHA in `SubmoduleChange.summary`. */
+const SHORT_SHA_LENGTH = 7;
+
+/** Pattern matching an all-zero placeholder SHA emitted by git for added/deleted entries. */
+const ZERO_SHA_PATTERN = /^0+$/;
 
 /** Prefix giving the Base path of a renamed file in git extended headers. */
 const RENAME_FROM_PREFIX = "rename from ";
@@ -100,6 +126,14 @@ type FileSectionState = {
 	renameTo?: string;
 	/** Inferred file status (`modified` by default until header lines specialize it). */
 	status: FileDiffStatus;
+	/** Whether any extended header reported submodule (gitlink) mode `160000`. */
+	isSubmodule: boolean;
+	/** Whether any extended header reported symbolic link mode `120000`. */
+	isSymlink: boolean;
+	/** Optional abbreviated old SHA from the `index <old>..<new>` header. */
+	indexOldSha?: string;
+	/** Optional abbreviated new SHA from the `index <old>..<new>` header. */
+	indexNewSha?: string;
 	/** Parsed unified hunks belonging to this file. */
 	readonly hunks: Hunk[];
 };
@@ -121,6 +155,8 @@ function parseFileSection(
 		oldPath: headerOldPath,
 		newPath: headerNewPath,
 		status: "modified",
+		isSubmodule: false,
+		isSymlink: false,
 		hunks: [],
 	};
 
@@ -158,10 +194,24 @@ function parseFileSection(
 function applyExtendedHeaderLine(state: FileSectionState, line: string): void {
 	if (line.startsWith(NEW_FILE_MODE_PREFIX)) {
 		state.status = "added";
+		recordEntryMode(state, line.slice(NEW_FILE_MODE_PREFIX.length).trim());
 		return;
 	}
 	if (line.startsWith(DELETED_FILE_MODE_PREFIX)) {
 		state.status = "deleted";
+		recordEntryMode(state, line.slice(DELETED_FILE_MODE_PREFIX.length).trim());
+		return;
+	}
+	if (line.startsWith(OLD_MODE_PREFIX)) {
+		recordEntryMode(state, line.slice(OLD_MODE_PREFIX.length).trim());
+		return;
+	}
+	if (line.startsWith(NEW_MODE_PREFIX)) {
+		recordEntryMode(state, line.slice(NEW_MODE_PREFIX.length).trim());
+		return;
+	}
+	if (line.startsWith(INDEX_HEADER_PREFIX)) {
+		parseIndexHeader(state, line.slice(INDEX_HEADER_PREFIX.length).trim());
 		return;
 	}
 	if (line.startsWith(RENAME_FROM_PREFIX)) {
@@ -203,6 +253,22 @@ function applyExtendedHeaderLine(state: FileSectionState, line: string): void {
  * Converts accumulated `FileSectionState` into an immutable `FileDiff`.
  */
 function finalizeFileDiff(state: FileSectionState): FileDiff {
+	if (state.isSubmodule) {
+		const submodule = extractSubmoduleChange(state);
+		return {
+			path: state.status === "deleted" ? state.oldPath : state.newPath,
+			status: "submodule",
+			submodule,
+			hunks: state.hunks,
+		};
+	}
+	if (state.isSymlink) {
+		return {
+			path: state.status === "deleted" ? state.oldPath : state.newPath,
+			status: "symlink",
+			hunks: state.hunks,
+		};
+	}
 	if (state.status === "renamed") {
 		return {
 			path: state.renameTo ?? state.newPath,
@@ -223,6 +289,97 @@ function finalizeFileDiff(state: FileSectionState): FileDiff {
 		status: state.status,
 		hunks: state.hunks,
 	};
+}
+
+/**
+ * Records special git tree entry modes (`160000` submodule, `120000` symlink) on `state`.
+ */
+function recordEntryMode(state: FileSectionState, mode: string): void {
+	if (mode === SUBMODULE_MODE) {
+		state.isSubmodule = true;
+	} else if (mode === SYMLINK_MODE) {
+		state.isSymlink = true;
+	}
+}
+
+/**
+ * Parses `index <old>..<new>[ <mode>]` to capture mode flags and fallback object SHAs.
+ */
+function parseIndexHeader(state: FileSectionState, payload: string): void {
+	const parts = payload.split(" ");
+	const range = parts[0];
+	const mode = parts[1];
+	if (mode !== undefined) {
+		recordEntryMode(state, mode);
+	}
+	if (range === undefined) {
+		return;
+	}
+	const dots = range.indexOf("..");
+	if (dots === -1) {
+		return;
+	}
+	const oldSha = range.slice(0, dots);
+	const newSha = range.slice(dots + 2);
+	if (oldSha.length > 0 && !ZERO_SHA_PATTERN.test(oldSha)) {
+		state.indexOldSha = oldSha;
+	}
+	if (newSha.length > 0 && !ZERO_SHA_PATTERN.test(newSha)) {
+		state.indexNewSha = newSha;
+	}
+}
+
+/**
+ * Extracts Base and snapshot commit SHAs for a submodule diff and formats `"Subproject a1b2c3d→e4f5a6b"`.
+ */
+function extractSubmoduleChange(state: FileSectionState): SubmoduleChange {
+	let oldSha: Sha | null = null;
+	let newSha: Sha | null = null;
+
+	for (const hunk of state.hunks) {
+		for (const line of hunk.lines) {
+			if (!line.text.startsWith(SUBPROJECT_COMMIT_PREFIX)) {
+				continue;
+			}
+			const rawSha = line.text.slice(SUBPROJECT_COMMIT_PREFIX.length).trim();
+			const sha = rawSha.endsWith("-dirty")
+				? rawSha.slice(0, -"-dirty".length)
+				: rawSha;
+			if (sha.length === 0) {
+				continue;
+			}
+			if (line.kind === "del") {
+				oldSha = sha;
+			} else if (line.kind === "add") {
+				newSha = sha;
+			}
+		}
+	}
+
+	if (oldSha === null && state.indexOldSha !== undefined) {
+		oldSha = state.indexOldSha;
+	}
+	if (newSha === null && state.indexNewSha !== undefined) {
+		newSha = state.indexNewSha;
+	}
+
+	return {
+		oldSha,
+		newSha,
+		summary: formatSubmoduleSummary(oldSha, newSha),
+	};
+}
+
+/**
+ * Formats a concise human-readable submodule pointer summary (`"Subproject <old>→<new>"`).
+ */
+function formatSubmoduleSummary(
+	oldSha: Sha | null,
+	newSha: Sha | null,
+): string {
+	const left = oldSha !== null ? oldSha.slice(0, SHORT_SHA_LENGTH) : "(none)";
+	const right = newSha !== null ? newSha.slice(0, SHORT_SHA_LENGTH) : "(none)";
+	return `Subproject ${left}→${right}`;
 }
 
 /**

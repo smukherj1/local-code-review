@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { FileContent, FileDiff } from "./diff.js";
+import type { DiffResult, FileContent } from "./diff.js";
 
 /**
  * Invalidation event published on the server EventBus and streamed over `GET ui/events` (DESIGN §5.2).
@@ -184,8 +184,10 @@ export type DiffResponse = {
 	readonly base: string;
 	/** Snapshot tree SHA representing the working tree at the moment of sync. */
 	readonly snapshot: string;
-	/** Changed files between `base` and `snapshot`. */
-	readonly files: readonly FileDiff[];
+	/** Diff outcome (`"ok"` with changed files, or `"base-missing"` if Base was pruned) (DS5). */
+	readonly diff: DiffResult;
+	/** Workspace-relative paths with unmerged index entries (merge/rebase conflicts) (D5). */
+	readonly conflicts: readonly string[];
 	/** Relocated positions of all Line Threads keyed by stringified Thread id. */
 	readonly positions: Readonly<Record<string, ThreadPosition>>;
 };

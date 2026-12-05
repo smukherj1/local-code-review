@@ -122,7 +122,8 @@ describe("App document title and newly created Thread pinning [unit]", () => {
 		const diff: DiffResponse = {
 			base: "0000000000000000000000000000000000000001",
 			snapshot: "0000000000000000000000000000000000000002",
-			files: [makeFile()],
+			diff: { kind: "ok", files: [makeFile()] },
+			conflicts: [],
 			positions: {
 				"1": { path: "app.ts", start: 2, end: 2, outdated: false },
 			},
@@ -241,7 +242,8 @@ describe("App document title and newly created Thread pinning [unit]", () => {
 		const diff: DiffResponse = {
 			base: "0000000000000000000000000000000000000001",
 			snapshot: "0000000000000000000000000000000000000002",
-			files: [makeFile()],
+			diff: { kind: "ok", files: [makeFile()] },
+			conflicts: [],
 			positions: {},
 		};
 
@@ -316,7 +318,8 @@ describe("App document title and newly created Thread pinning [unit]", () => {
 		const diff: DiffResponse = {
 			base: "0000000000000000000000000000000000000001",
 			snapshot: "0000000000000000000000000000000000000002",
-			files: [makeFile()],
+			diff: { kind: "ok", files: [makeFile()] },
+			conflicts: [],
 			positions: {},
 		};
 		const mutateAsync = vi
@@ -368,5 +371,145 @@ describe("App document title and newly created Thread pinning [unit]", () => {
 		await vi.waitFor(() => {
 			expect(mutateAsync).toHaveBeenCalledWith({ confirm: true });
 		});
+	});
+
+	it("renders conflict and base-missing banners from diff states while keeping Thread controls enabled", () => {
+		// Setup: first render with merge conflicts (`conflicts: ["app.ts", "other.ts"]`), then
+		//   re-render with `diff: { kind: "base-missing" }` and an active Review having a Draft
+		//   Comment and an Open Line Thread.
+		// Expect: both banners render with the expected details, and Workspace Thread creation,
+		//   Line Thread reply/resolve controls, and Submit remain enabled.
+		const lineThread: ThreadDto = {
+			id: 7,
+			reviewId: "rev-1",
+			kind: "line",
+			path: "app.ts",
+			basePath: "app.ts",
+			side: "work",
+			start: 2,
+			end: 2,
+			snapshot: ["line 2"],
+			contextBefore: ["line 1"],
+			contextAfter: ["line 3"],
+			curPath: "app.ts",
+			curStart: 2,
+			curEnd: 2,
+			outdated: false,
+			status: "open",
+			waitingOn: "author",
+			resolvedByRole: null,
+			resolvedByLabel: null,
+			resolvedAt: null,
+			reopenedAt: null,
+			pendingStatus: null,
+			comments: [
+				{
+					id: "c1",
+					threadId: 7,
+					role: "reviewer",
+					label: null,
+					body: "Needs review",
+					state: "submitted",
+					submissionId: "sub-1",
+					createdAt: 1,
+					updatedAt: 1,
+				},
+				{
+					id: "c2",
+					threadId: 7,
+					role: "reviewer",
+					label: null,
+					body: "Draft follow-up",
+					state: "draft",
+					submissionId: null,
+					createdAt: 2,
+					updatedAt: 2,
+				},
+			],
+		};
+
+		mockedUseReviewState.mockReturnValue(
+			querySuccess({
+				review: {
+					id: "rev-1",
+					baseSha: "abcdef1234567890abcdef1234567890abcdef12",
+					startedAt: 1,
+					completedAt: null,
+				},
+				threads: [lineThread],
+				waitingOnReviewer: 0,
+			}) as unknown as ReturnType<typeof api.useReviewState>,
+		);
+
+		// 1. Conflicts state with ok diff.
+		mockedUseDiff.mockReturnValue(
+			querySuccess({
+				base: "abcdef1234567890abcdef1234567890abcdef12",
+				snapshot: "0000000000000000000000000000000000000002",
+				diff: { kind: "ok", files: [makeFile()] },
+				conflicts: ["app.ts", "other.ts"],
+				positions: {
+					"7": { path: "app.ts", start: 2, end: 2, outdated: false },
+				},
+			}) as unknown as ReturnType<typeof api.useDiff>,
+		);
+
+		const { rerender } = render(<App />);
+
+		const conflictsBanner = screen.getByTestId("conflicts-banner");
+		expect(conflictsBanner.textContent).toContain("app.ts, other.ts");
+		expect(screen.queryByTestId("base-missing-banner")).toBeNull();
+		expect(
+			(
+				screen.getByRole("button", {
+					name: "New Workspace Thread",
+				}) as HTMLButtonElement
+			).disabled,
+		).toBe(false);
+		expect(
+			(screen.getByRole("button", { name: "Submit" }) as HTMLButtonElement)
+				.disabled,
+		).toBe(false);
+
+		// 2. Base-missing state: banner renders and Thread controls (reply, resolve, Submit, Workspace Thread) stay enabled.
+		mockedUseDiff.mockReturnValue(
+			querySuccess({
+				base: "abcdef1234567890abcdef1234567890abcdef12",
+				snapshot: "0000000000000000000000000000000000000003",
+				diff: { kind: "base-missing" },
+				conflicts: [],
+				positions: {
+					"7": { path: "app.ts", start: 2, end: 2, outdated: false },
+				},
+			}) as unknown as ReturnType<typeof api.useDiff>,
+		);
+
+		rerender(<App />);
+
+		expect(screen.queryByTestId("conflicts-banner")).toBeNull();
+		const baseMissingBanner = screen.getByTestId("base-missing-banner");
+		expect(baseMissingBanner.textContent).toContain("abcdef1");
+		expect(
+			(
+				screen.getByRole("button", {
+					name: "New Workspace Thread",
+				}) as HTMLButtonElement
+			).disabled,
+		).toBe(false);
+		expect(
+			(screen.getByRole("button", { name: "Submit" }) as HTMLButtonElement)
+				.disabled,
+		).toBe(false);
+		expect(
+			(screen.getByRole("button", { name: "Resolve" }) as HTMLButtonElement)
+				.disabled,
+		).toBe(false);
+		expect(
+			(
+				screen.getByPlaceholderText(
+					"Reply (saved as Draft)…",
+				) as HTMLTextAreaElement
+			).disabled,
+		).toBe(false);
 	});
 });

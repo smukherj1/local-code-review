@@ -96,7 +96,12 @@ describe("vcs [integration]", () => {
 			const diff = await vcs.sync(base);
 
 			expect(diff.base).toBe(base);
-			expect(diff.files.map((file) => file.path).sort()).toEqual([
+			expect(diff.conflicts).toEqual([]);
+			expect(diff.diff.kind).toBe("ok");
+			if (diff.diff.kind !== "ok") {
+				throw new Error("Expected ok diff.");
+			}
+			expect(diff.diff.files.map((file) => file.path).sort()).toEqual([
 				"after.ts",
 				"staged.ts",
 				"unstaged.ts",
@@ -104,7 +109,7 @@ describe("vcs [integration]", () => {
 			]);
 			expect(diff.renames.get("before.ts")).toBe("after.ts");
 
-			const renamed = diff.files.find((file) => file.path === "after.ts");
+			const renamed = diff.diff.files.find((file) => file.path === "after.ts");
 			expect(renamed).toMatchObject({
 				path: "after.ts",
 				oldPath: "before.ts",
@@ -143,7 +148,8 @@ describe("vcs [integration]", () => {
 			expect(base).toBe(EMPTY_SHA1_TREE);
 
 			const emptyDiff = await vcs.sync(base);
-			expect(emptyDiff.files).toEqual([]);
+			expect(emptyDiff.diff).toEqual({ kind: "ok", files: [] });
+			expect(emptyDiff.conflicts).toEqual([]);
 			expect(await vcs.listFiles(emptyDiff.snapshot)).toEqual([]);
 
 			await repo.writeFile("hello.ts", "console.log('hello');\n");
@@ -151,12 +157,16 @@ describe("vcs [integration]", () => {
 			await repo.writeFile("secret.env", "TOKEN=123\n");
 
 			const populatedDiff = await vcs.sync(base);
-			expect(populatedDiff.files).toHaveLength(2);
-			expect(populatedDiff.files.map((file) => file.path).sort()).toEqual([
+			expect(populatedDiff.diff.kind).toBe("ok");
+			if (populatedDiff.diff.kind !== "ok") {
+				throw new Error("Expected ok diff.");
+			}
+			expect(populatedDiff.diff.files).toHaveLength(2);
+			expect(populatedDiff.diff.files.map((file) => file.path).sort()).toEqual([
 				".gitignore",
 				"hello.ts",
 			]);
-			for (const file of populatedDiff.files) {
+			for (const file of populatedDiff.diff.files) {
 				expect(file.status).toBe("added");
 				expect(file.hunks.length).toBeGreaterThan(0);
 			}
@@ -434,7 +444,11 @@ describe("vcs [integration]", () => {
 			const base = await vcs.currentBase();
 			const diff = await vcs.sync(base);
 
-			expect(diff.files).toEqual([
+			expect(diff.diff.kind).toBe("ok");
+			if (diff.diff.kind !== "ok") {
+				throw new Error("Expected ok diff.");
+			}
+			expect(diff.diff.files).toEqual([
 				{
 					path: "café.txt",
 					status: "modified",

@@ -74,7 +74,8 @@ function makeDiffResponse(files: readonly FileDiff[]): DiffResponse {
 	return {
 		base: "0000000000000000000000000000000000000001",
 		snapshot: "0000000000000000000000000000000000000002",
-		files,
+		diff: { kind: "ok", files },
+		conflicts: [],
 		positions: {},
 	};
 }

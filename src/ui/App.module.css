@@ -83,3 +83,12 @@
 	padding: 24px 20px;
 	color: var(--lcr-del-fg);
 }
+
+.baseMissingThreads {
+	padding: 16px 20px;
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	overflow-y: auto;
+	flex: 1;
+}

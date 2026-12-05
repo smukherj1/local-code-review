@@ -1,0 +1,34 @@
+.banner {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	padding: 8px 16px;
+	border-bottom: 1px solid var(--lcr-border);
+	font-size: 13px;
+	flex-shrink: 0;
+}
+
+.warningBanner {
+	background: #fff8e6;
+	border-bottom-color: #d9a441;
+	color: #5c4300;
+}
+
+.errorBanner {
+	background: var(--lcr-del-bg);
+	border-bottom-color: var(--lcr-del-fg);
+	color: var(--lcr-del-fg);
+}
+
+.title {
+	font-weight: 600;
+}
+
+.detail {
+	color: var(--lcr-fg);
+}
+
+.fileList {
+	font-family: var(--lcr-font-mono);
+	font-size: 12px;
+}

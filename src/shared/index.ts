@@ -37,11 +37,13 @@ export {
 export type {
 	DiffLine,
 	DiffLineKind,
+	DiffResult,
 	FileContent,
 	FileDiff,
 	FileDiffStatus,
 	Hunk,
 	Sha,
+	SubmoduleChange,
 } from "./diff.js";
 export type {
 	CommentState,

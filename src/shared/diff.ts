@@ -9,8 +9,45 @@ export type Sha = string;
  * - `"deleted"`: File exists in Base and not in the working-tree snapshot.
  * - `"modified"`: File content or mode changed between Base and snapshot.
  * - `"renamed"`: File was moved/renamed from `oldPath` in Base to `path` in snapshot.
+ * - `"submodule"`: Submodule (gitlink, mode `160000`) pointer added, updated, or removed.
+ * - `"symlink"`: Symbolic link (mode `120000`) added, removed, or retargeted.
  */
-export type FileDiffStatus = "added" | "deleted" | "modified" | "renamed";
+export type FileDiffStatus =
+	| "added"
+	| "deleted"
+	| "modified"
+	| "renamed"
+	| "submodule"
+	| "symlink";
+
+/**
+ * Gitlink commit pointer change metadata for a `"submodule"` `FileDiff` entry.
+ */
+export type SubmoduleChange = {
+	/** Base submodule commit SHA, or `null` when the submodule was newly added. */
+	readonly oldSha: Sha | null;
+	/** Snapshot submodule commit SHA, or `null` when the submodule was deleted. */
+	readonly newSha: Sha | null;
+	/** Short human-readable summary such as `"Subproject a1b2c3d→e4f5a6b"`. */
+	readonly summary: string;
+};
+
+/**
+ * Outcome of diffing the working-tree snapshot against the pinned Base (DS5).
+ * - `"ok"`: Base tree exists and `files` lists every changed path.
+ * - `"base-missing"`: The pinned Base commit was pruned (e.g. by `git gc`), so no diff can be computed.
+ */
+export type DiffResult =
+	| {
+			/** Diff succeeded against an available Base tree. */
+			readonly kind: "ok";
+			/** Parsed file diffs between Base and snapshot. */
+			readonly files: readonly FileDiff[];
+	  }
+	| {
+			/** Pinned Base tree no longer exists in git. */
+			readonly kind: "base-missing";
+	  };
 
 /**
  * Line-level change kind inside a unified diff hunk.
@@ -92,6 +129,8 @@ export type FileDiff = {
 	readonly oldPath?: string;
 	/** High-level change classification for the file. */
 	readonly status: FileDiffStatus;
+	/** Submodule pointer change details; present only when `status === "submodule"`. */
+	readonly submodule?: SubmoduleChange;
 	/** Parsed unified diff hunks (empty for pure renames, mode-only changes, empty files, or binary files). */
 	readonly hunks: readonly Hunk[];
 };

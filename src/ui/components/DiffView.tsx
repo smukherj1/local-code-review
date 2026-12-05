@@ -235,6 +235,11 @@ export function DiffView({
 		>
 			<header className={styles.header}>
 				<span className={styles.filePath}>{headerTitle}</span>
+				{file.submodule !== undefined && (
+					<span className={styles.statusBadge} data-testid="submodule-summary">
+						{file.submodule.summary}
+					</span>
+				)}
 				<span className={styles.statusBadge}>{file.status}</span>
 			</header>
 
@@ -264,7 +269,11 @@ export function DiffView({
 			)}
 
 			{rows.length === 0 ? (
-				<div className={styles.empty}>No line changes to display.</div>
+				<div className={styles.empty}>
+					{file.submodule !== undefined
+						? file.submodule.summary
+						: "No line changes to display."}
+				</div>
 			) : (
 				<div ref={scrollRef} className={styles.scroller}>
 					<div

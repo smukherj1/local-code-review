@@ -23,7 +23,9 @@ import { CompleteReviewDialog } from "./components/CompleteReviewDialog.js";
 import { DiffView, type DisplayLineThread } from "./components/DiffView.js";
 import { FileSidebar } from "./components/FileSidebar.js";
 import { ReloadBanner } from "./components/ReloadBanner.js";
+import { RepoStateBanners } from "./components/RepoStateBanners.js";
 import { SubmitBar } from "./components/SubmitBar.js";
+import { ThreadCard } from "./components/ThreadCard.js";
 import { WorkspaceThreads } from "./components/WorkspaceThreads.js";
 import { useUiEvents } from "./events/index.js";
 
@@ -63,7 +65,10 @@ export function App() {
 		document.title = `(${waitingOnReviewer}) lcr`;
 	}, [waitingOnReviewer]);
 
-	const files = diffQuery.data?.files ?? [];
+	const diffPayload = diffQuery.data?.diff;
+	const files = diffPayload?.kind === "ok" ? diffPayload.files : [];
+	const conflicts = diffQuery.data?.conflicts ?? [];
+	const isBaseMissing = diffPayload?.kind === "base-missing";
 	const selectedFile = useMemo(() => {
 		if (files.length === 0) {
 			return null;
@@ -89,16 +94,16 @@ export function App() {
 	);
 
 	const diffPositions = diffQuery.data?.positions ?? {};
+	const allLineThreads = useMemo(
+		() => resolveAllDisplayLineThreads(allThreads, diffPositions),
+		[allThreads, diffPositions],
+	);
 	const selectedFileThreads = useMemo(() => {
 		if (selectedFile === null) {
 			return [];
 		}
-		return resolveFileDisplayThreads(
-			allThreads,
-			diffPositions,
-			selectedFile.path,
-		);
-	}, [allThreads, diffPositions, selectedFile]);
+		return allLineThreads.filter((item) => item.path === selectedFile.path);
+	}, [allLineThreads, selectedFile]);
 
 	const isThreadMutationBusy =
 		createThreadMutation.isPending ||
@@ -240,6 +245,12 @@ export function App() {
 				onReload={handleReload}
 			/>
 
+			<RepoStateBanners
+				conflicts={conflicts}
+				baseMissing={isBaseMissing}
+				base={diffQuery.data?.base}
+			/>
+
 			<div className={styles.body}>
 				<FileSidebar
 					files={files}
@@ -267,6 +278,29 @@ export function App() {
 							{diffQuery.error instanceof Error
 								? diffQuery.error.message
 								: "Failed to load diff."}
+						</div>
+					) : isBaseMissing ? (
+						<div className={styles.baseMissingThreads}>
+							{allLineThreads.length === 0 ? (
+								<div className={styles.statusMessage}>
+									Diff unavailable while the pinned Base commit is missing.
+								</div>
+							) : (
+								allLineThreads.map((item) => (
+									<ThreadCard
+										key={item.thread.id}
+										thread={item.thread}
+										rangeLabel={formatBaseMissingRange(item)}
+										outdated={item.outdated}
+										onReply={handleReply}
+										onEditComment={handleEditComment}
+										onDeleteComment={handleDeleteComment}
+										onSetPendingStatus={handleSetPendingStatus}
+										onClearPendingStatus={handleClearPendingStatus}
+										isBusy={isThreadMutationBusy}
+									/>
+								))
+							)}
 						</div>
 					) : selectedFile === null ? (
 						<div className={styles.statusMessage}>
@@ -326,17 +360,16 @@ function countPendingDrafts(threads: readonly ThreadDto[]): number {
 }
 
 /**
- * Maps Line Threads onto their display positions for `filePath` on the currently loaded diff.
+ * Maps all Line Threads onto their display positions on the currently loaded diff.
  *
  * Positions come exclusively from `diffPositions` (the loaded `GET ui/diff` response).
  * A newly created Thread not yet present in `diffPositions` stays pinned at its original
  * clicked `(path, side, start..end)` — ignoring `curPath`/`curStart`/`curEnd` — until
  * the next Reload (DESIGN §7).
  */
-function resolveFileDisplayThreads(
+function resolveAllDisplayLineThreads(
 	threads: readonly ThreadDto[],
 	diffPositions: Readonly<Record<string, ThreadPosition>>,
-	filePath: string,
 ): DisplayLineThread[] {
 	const result: DisplayLineThread[] = [];
 	for (const thread of threads) {
@@ -344,13 +377,9 @@ function resolveFileDisplayThreads(
 			continue;
 		}
 		const loadedPosition = diffPositions[String(thread.id)];
-		const path = loadedPosition?.path ?? thread.path;
-		if (path !== filePath) {
-			continue;
-		}
 		result.push({
 			thread,
-			path,
+			path: loadedPosition?.path ?? thread.path,
 			side: thread.side,
 			start: loadedPosition?.start ?? thread.start,
 			end: loadedPosition?.end ?? thread.end,
@@ -358,4 +387,11 @@ function resolveFileDisplayThreads(
 		});
 	}
 	return result;
+}
+
+/** Formats a Line Thread's path and range label when shown outside `<DiffView>` (DS5). */
+function formatBaseMissingRange(item: DisplayLineThread): string {
+	const range =
+		item.start === item.end ? `L${item.start}` : `L${item.start}–L${item.end}`;
+	return `${item.path} (${item.side} ${range})`;
 }

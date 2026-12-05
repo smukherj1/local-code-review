@@ -79,6 +79,14 @@
 	color: var(--lcr-fg-muted);
 }
 
+.statusSubmodule {
+	color: var(--lcr-accent);
+}
+
+.statusSymlink {
+	color: var(--lcr-fg-muted);
+}
+
 .path {
 	overflow: hidden;
 	text-overflow: ellipsis;

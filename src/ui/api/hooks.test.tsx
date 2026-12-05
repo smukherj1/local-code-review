@@ -27,7 +27,8 @@ describe("UI API hooks [unit]", () => {
 				JSON.stringify({
 					base: "aaa",
 					snapshot: "bbb",
-					files: [],
+					diff: { kind: "ok", files: [] },
+					conflicts: [],
 					positions: {},
 				}),
 				{ status: 200, headers: { "Content-Type": "application/json" } },
@@ -48,7 +49,8 @@ describe("UI API hooks [unit]", () => {
 				JSON.stringify({
 					base: "aaa",
 					snapshot: "ccc",
-					files: [],
+					diff: { kind: "ok", files: [] },
+					conflicts: [],
 					positions: {},
 				}),
 				{ status: 200, headers: { "Content-Type": "application/json" } },

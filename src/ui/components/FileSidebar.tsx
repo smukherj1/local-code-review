@@ -73,6 +73,10 @@ function getStatusLetter(status: FileDiffStatus): string {
 			return "M";
 		case "renamed":
 			return "R";
+		case "submodule":
+			return "S";
+		case "symlink":
+			return "L";
 	}
 }
 
@@ -87,5 +91,9 @@ function getStatusClass(status: FileDiffStatus): string {
 			return styles.statusModified ?? "";
 		case "renamed":
 			return styles.statusRenamed ?? "";
+		case "submodule":
+			return styles.statusSubmodule ?? "";
+		case "symlink":
+			return styles.statusSymlink ?? "";
 	}
 }

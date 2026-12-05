@@ -232,8 +232,14 @@ describe("watcher [integration]", () => {
 					},
 				});
 				expect(res.status).toBe(200);
-				const body = (await res.json()) as { files: unknown[] };
-				expect(body.files).toHaveLength(1);
+				const body = (await res.json()) as {
+					diff: { kind: "ok"; files: unknown[] } | { kind: "base-missing" };
+				};
+				expect(body.diff.kind).toBe("ok");
+				if (body.diff.kind !== "ok") {
+					throw new Error("Expected ok diff.");
+				}
+				expect(body.diff.files).toHaveLength(1);
 			}
 			await delay(300);
 		});

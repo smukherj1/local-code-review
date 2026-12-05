@@ -376,7 +376,7 @@ Mark each sub-milestone's status line `[x]` when it is done. Delete this file on
 
 ## M13: Repository states
 
-- [ ] Status
+- [x] Status
 
 **APIs**
 - `DiffSnapshot` gains `conflicts: string[]` (from `git ls-files -u -z`) and `diff: { kind: "ok", files } | { kind: "base-missing" }`. Each sync checks `git cat-file -e <base>^{tree}` (DS5).

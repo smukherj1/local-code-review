@@ -214,6 +214,9 @@ async function syncWorkspaceSnapshot(
 		scratchIndexLockPath,
 	);
 
+	// Read unmerged conflict paths from the copied index before `git add -A` resolves stages to 0 (D5).
+	const conflicts = await listUnmergedConflicts(workspace, gitEnv);
+
 	const addResult = await runGit(["add", "-A"], {
 		cwd: workspace.path,
 		env: gitEnv,
@@ -244,6 +247,19 @@ async function syncWorkspaceSnapshot(
 			"git-failed",
 			`git write-tree produced invalid snapshot SHA "${snapshot}" in "${workspace.path}".`,
 		);
+	}
+
+	// Verify the pinned Base tree still exists before diffing (DS5); snapshot is still returned
+	// so working-tree Threads can continue relocating while Base-side Threads become Outdated.
+	const baseAvailable = await checkBaseTreeExists(workspace, gitEnv, base);
+	if (!baseAvailable) {
+		return {
+			base,
+			snapshot,
+			diff: { kind: "base-missing" },
+			renames: new Map(),
+			conflicts,
+		};
 	}
 
 	const diffResult = await runGit(
@@ -284,9 +300,51 @@ async function syncWorkspaceSnapshot(
 	return {
 		base,
 		snapshot,
-		files,
+		diff: { kind: "ok", files },
 		renames,
+		conflicts,
 	};
+}
+
+/**
+ * Lists deduplicated, sorted workspace-relative paths that currently have unmerged index stages
+ * via `git ls-files -u -z` against the scratch index (D5).
+ */
+async function listUnmergedConflicts(
+	workspace: Workspace,
+	gitEnv: NodeJS.ProcessEnv,
+): Promise<string[]> {
+	const result = await runGit(["ls-files", "-u", "-z"], {
+		cwd: workspace.path,
+		env: gitEnv,
+	});
+	if (result.exitCode !== 0) {
+		const stderr = result.stderr.toString("utf8").trim();
+		throw new VcsError(
+			"git-failed",
+			`git ls-files -u failed in "${workspace.path}" (exit ${result.exitCode})${stderr ? `: ${stderr}` : ""}.`,
+		);
+	}
+	if (result.stdout.length === 0) {
+		return [];
+	}
+
+	const paths = new Set<string>();
+	const decoded = result.stdout.toString("utf8");
+	for (const entry of decoded.split("\0")) {
+		if (entry.length === 0) {
+			continue;
+		}
+		// Each record is "<mode> <object> <stage>\t<path>".
+		const tabIndex = entry.indexOf("\t");
+		if (tabIndex !== -1) {
+			const filePath = entry.slice(tabIndex + 1);
+			if (filePath.length > 0) {
+				paths.add(filePath);
+			}
+		}
+	}
+	return [...paths].sort();
 }
 
 /**

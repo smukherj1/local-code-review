@@ -408,4 +408,75 @@ describe("parseGitDiff [unit]", () => {
 			},
 		]);
 	});
+
+	it("parses submodule pointer changes (mode 160000) and symlink target changes (mode 120000)", () => {
+		// Setup: a unified diff containing a modified submodule (mode 160000), a newly added
+		//   submodule, and a modified symlink (mode 120000).
+		// Expect: submodules get status "submodule" with `Subproject <old>→<new>` metadata,
+		//   and symlinks get status "symlink" with their target text diff hunks preserved.
+		const rawDiff = [
+			"diff --git a/deps/sub b/deps/sub",
+			"index a1b2c3d..e4f5a6b 160000",
+			"--- a/deps/sub",
+			"+++ b/deps/sub",
+			"@@ -1 +1 @@",
+			"-Subproject commit a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+			"+Subproject commit e4f5a6b7c8d90123456789abcdef0123456789ab",
+			"diff --git a/deps/new-sub b/deps/new-sub",
+			"new file mode 160000",
+			"index 0000000..1122334",
+			"--- /dev/null",
+			"+++ b/deps/new-sub",
+			"@@ -0,0 +1 @@",
+			"+Subproject commit 11223344556677889900aabbccddeeff00112233",
+			"diff --git a/current b/current",
+			"index 1111111..2222222 120000",
+			"--- a/current",
+			"+++ b/current",
+			"@@ -1 +1 @@",
+			"-target-a.txt",
+			"\\ No newline at end of file",
+			"+target-b.txt",
+			"\\ No newline at end of file",
+			"",
+		].join("\n");
+
+		const parsed = parseGitDiff(rawDiff);
+		expect(parsed).toHaveLength(3);
+		expect(parsed[0]).toMatchObject({
+			path: "deps/sub",
+			status: "submodule",
+			submodule: {
+				oldSha: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+				newSha: "e4f5a6b7c8d90123456789abcdef0123456789ab",
+				summary: "Subproject a1b2c3d→e4f5a6b",
+			},
+		});
+		expect(parsed[1]).toMatchObject({
+			path: "deps/new-sub",
+			status: "submodule",
+			submodule: {
+				oldSha: null,
+				newSha: "11223344556677889900aabbccddeeff00112233",
+				summary: "Subproject (none)→1122334",
+			},
+		});
+		expect(parsed[2]).toEqual({
+			path: "current",
+			status: "symlink",
+			hunks: [
+				{
+					oldStart: 1,
+					oldLines: 1,
+					newStart: 1,
+					newLines: 1,
+					header: "",
+					lines: [
+						{ kind: "del", oldNo: 1, text: "target-a.txt", noNewline: true },
+						{ kind: "add", newNo: 1, text: "target-b.txt", noNewline: true },
+					],
+				},
+			],
+		});
+	});
 });

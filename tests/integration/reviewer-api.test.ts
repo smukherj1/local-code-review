@@ -193,10 +193,18 @@ describe("Reviewer HTTP API [integration]", () => {
 			const diff = (await diffRes.json()) as {
 				base: string;
 				snapshot: string;
-				files: Array<{ path: string }>;
+				diff:
+					| { kind: "ok"; files: Array<{ path: string }> }
+					| { kind: "base-missing" };
+				conflicts: string[];
 				positions: Record<string, unknown>;
 			};
-			expect(diff.files.map((f) => f.path)).toEqual(["hello.ts"]);
+			expect(diff.diff.kind).toBe("ok");
+			expect(diff.conflicts).toEqual([]);
+			if (diff.diff.kind !== "ok") {
+				throw new Error("Expected ok diff.");
+			}
+			expect(diff.diff.files.map((f) => f.path)).toEqual(["hello.ts"]);
 
 			const workFileRes = await uiRequest(
 				app,
