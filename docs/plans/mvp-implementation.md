@@ -35,7 +35,7 @@ Mark each sub-milestone's status line `[x]` when it is done. Delete this file on
 
 ## M1: Review rules — Threads, Drafts, Submission, status, waiting-on, to-do, lifecycle
 
-- [ ] Status
+- [x] Status
 
 **APIs** (`src/server/review`: pure, and imports only `shared` types)
 - `shared`:
