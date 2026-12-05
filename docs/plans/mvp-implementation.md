@@ -126,7 +126,7 @@ Mark each sub-milestone's status line `[x]` when it is done. Delete this file on
 
 ## M4: Vcs — Workspace, Base and snapshot diff (basic)
 
-- [ ] Status
+- [x] Status
 
 **APIs** (`src/server/io/vcs`)
 - `resolveWorkspace(cwd): Promise<Workspace>`:
