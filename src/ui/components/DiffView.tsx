@@ -1,5 +1,13 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
+import {
+	type MouseEvent,
+	type RefObject,
+	useEffect,
+	useImperativeHandle,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import type {
 	CollapsedReason,
 	CreateThreadRequest,
@@ -57,6 +65,18 @@ export type DisplayLineThread = {
 	readonly outdated: boolean;
 };
 
+/** Imperative navigation handle exposed by `<DiffView>` for keyboard shortcuts (U5). */
+export type DiffViewHandle = {
+	/** Scrolls to the next hunk header in the current file. */
+	readonly nextHunk: () => void;
+	/** Scrolls to the previous hunk header in the current file. */
+	readonly prevHunk: () => void;
+	/** Opens the inline `<Composer>` on the current hunk's first commentable line. */
+	readonly startComment: () => void;
+	/** Scrolls the inline `<ThreadCard>` for `threadId` into view if present in this file. */
+	readonly scrollToThread: (threadId: number) => void;
+};
+
 /** Props for `<DiffView>`. */
 export type DiffViewProps = {
 	/** Parsed diff for a changed file, or an unchanged workspace file entry (T2). */
@@ -101,6 +121,8 @@ export type DiffViewProps = {
 	readonly isLoadingCollapsed?: boolean;
 	/** Optional error message from the last "Load anyway" request. */
 	readonly loadCollapsedError?: string | null;
+	/** Optional ref receiving imperative hunk, Thread, and Composer navigation controls (U5). */
+	readonly navRef?: RefObject<DiffViewHandle | null>;
 };
 
 /** Flattened virtualized row representing a hunk header, gap control, diff line, split pair, Thread, or Composer. */
@@ -201,8 +223,10 @@ export function DiffView({
 	onLoadAnyway,
 	isLoadingCollapsed = false,
 	loadCollapsedError = null,
+	navRef,
 }: DiffViewProps) {
 	const scrollRef = useRef<HTMLDivElement | null>(null);
+	const hunkIndexRef = useRef<number>(-1);
 	const [selection, setSelection] = useState<LineSelection | null>(null);
 	const [expandedGaps, setExpandedGaps] = useState<ReadonlySet<string>>(
 		() => new Set(),
@@ -224,6 +248,7 @@ export function DiffView({
 	// Reset local selection and expanded context whenever the selected file or snapshot changes.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: reset local view state on file or snapshot change
 	useEffect(() => {
+		hunkIndexRef.current = -1;
 		setSelection(null);
 		setExpandedGaps(new Set());
 		setForceLoadFile(false);
@@ -318,6 +343,67 @@ export function DiffView({
 		overscan: VIRTUAL_OVERSCAN,
 		initialRect: INITIAL_VIEWPORT_RECT,
 	});
+
+	useImperativeHandle(navRef, () => {
+		const hunkRowIndices: number[] = [];
+		for (let i = 0; i < rows.length; i += 1) {
+			if (rows[i]?.kind === "hunk-header") {
+				hunkRowIndices.push(i);
+			}
+		}
+
+		const jumpToHunk = (delta: 1 | -1): void => {
+			if (hunkRowIndices.length === 0) {
+				return;
+			}
+			const nextPos =
+				hunkIndexRef.current < 0
+					? delta > 0
+						? 0
+						: hunkRowIndices.length - 1
+					: (hunkIndexRef.current + delta + hunkRowIndices.length) %
+						hunkRowIndices.length;
+			hunkIndexRef.current = nextPos;
+			const rowIdx = hunkRowIndices[nextPos];
+			if (rowIdx !== undefined) {
+				virtualizer.scrollToIndex(rowIdx, { align: "start" });
+			}
+		};
+
+		const openCommentAtActiveHunk = (): void => {
+			const targetRow =
+				hunkIndexRef.current >= 0
+					? (hunkRowIndices[hunkIndexRef.current] ?? 0)
+					: 0;
+			const candidate = findFirstCommentableLine(rows, targetRow);
+			if (candidate === null) {
+				return;
+			}
+			setSelection({
+				side: candidate.side,
+				start: candidate.lineNo,
+				end: candidate.lineNo,
+				anchorLine: candidate.lineNo,
+				anchorRowIndex: candidate.rowIndex,
+			});
+		};
+
+		const scrollToThread = (threadId: number): void => {
+			const idx = rows.findIndex(
+				(row) => row.kind === "thread" && row.item.thread.id === threadId,
+			);
+			if (idx >= 0) {
+				virtualizer.scrollToIndex(idx, { align: "center" });
+			}
+		};
+
+		return {
+			nextHunk: () => jumpToHunk(1),
+			prevHunk: () => jumpToHunk(-1),
+			startComment: openCommentAtActiveHunk,
+			scrollToThread,
+		};
+	}, [rows, virtualizer]);
 
 	const handleLineClick = (click: LineGutterClick): void => {
 		setSelection((current) => computeLineSelection(current, click, diffLines));
@@ -1141,4 +1227,72 @@ function getLineMarker(kind: DiffLine["kind"]): string {
 		case "context":
 			return " ";
 	}
+}
+
+/**
+ * Finds the first commentable line at or after `startIndex` in `rows`, falling back
+ * to the beginning of `rows` if none appears after `startIndex`.
+ */
+function findFirstCommentableLine(
+	rows: readonly DiffRow[],
+	startIndex: number,
+): {
+	readonly side: Side;
+	readonly lineNo: number;
+	readonly rowIndex: number;
+} | null {
+	const extract = (
+		row: DiffRow | undefined,
+	): {
+		readonly side: Side;
+		readonly lineNo: number;
+		readonly rowIndex: number;
+	} | null => {
+		if (row?.kind === "line") {
+			if (row.line.newNo !== undefined) {
+				return {
+					side: "work",
+					lineNo: row.line.newNo,
+					rowIndex: row.codeIndex,
+				};
+			}
+			if (row.line.oldNo !== undefined) {
+				return {
+					side: "base",
+					lineNo: row.line.oldNo,
+					rowIndex: row.codeIndex,
+				};
+			}
+		} else if (row?.kind === "split-line") {
+			if (row.pair.right?.line.newNo !== undefined) {
+				return {
+					side: "work",
+					lineNo: row.pair.right.line.newNo,
+					rowIndex: row.pair.right.codeIndex,
+				};
+			}
+			if (row.pair.left?.line.oldNo !== undefined) {
+				return {
+					side: "base",
+					lineNo: row.pair.left.line.oldNo,
+					rowIndex: row.pair.left.codeIndex,
+				};
+			}
+		}
+		return null;
+	};
+
+	for (let i = Math.max(0, startIndex); i < rows.length; i += 1) {
+		const found = extract(rows[i]);
+		if (found !== null) {
+			return found;
+		}
+	}
+	for (let i = 0; i < Math.min(startIndex, rows.length); i += 1) {
+		const found = extract(rows[i]);
+		if (found !== null) {
+			return found;
+		}
+	}
+	return null;
 }

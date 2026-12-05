@@ -9,6 +9,7 @@ import {
 	type TextSink,
 } from "../shared/index.js";
 import { registerAgentCommands } from "./agent.js";
+import { registerSkillCommands } from "./skill.js";
 
 /**
  * Everything the CLI needs from the outside world, injected so tests can replace it.
@@ -106,6 +107,10 @@ function buildProgram(deps: CliDeps, state: RunState): Command {
 		});
 
 	registerAgentCommands(program, deps, (code) => {
+		state.exitCode = code;
+	});
+
+	registerSkillCommands(program, deps, (code) => {
 		state.exitCode = code;
 	});
 

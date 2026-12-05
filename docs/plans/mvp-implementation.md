@@ -434,7 +434,7 @@ Mark each sub-milestone's status line `[x]` when it is done. Delete this file on
 
 ## M16: Thread panel, keyboard, fenced code, Agent Skill
 
-- [ ] Status
+- [x] Status
 
 **APIs**
 - UI:

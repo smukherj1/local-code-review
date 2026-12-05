@@ -1,8 +1,8 @@
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { Markdown } from "./Markdown.js";
 
-describe("Markdown security (C8) [unit]", () => {
+describe("Markdown security and highlighting (C8, T6) [unit]", () => {
 	afterEach(() => {
 		cleanup();
 	});
@@ -34,5 +34,27 @@ describe("Markdown security (C8) [unit]", () => {
 			"mailto:dev@example.com",
 		]);
 		expect(container.textContent).toContain("bad link");
+	});
+
+	it("highlights fenced ```ts code blocks with Shiki token classes and no inline styles (T6)", async () => {
+		// Setup: Markdown containing a fenced TypeScript code block.
+		// Expect: Shiki tokenizes the block into <span> elements carrying CSS Module classes,
+		// with no inline style attributes anywhere in the rendered code block.
+		const source = "```ts\nconst answer: number = 42;\n```";
+
+		const { container } = render(<Markdown>{source}</Markdown>);
+
+		await waitFor(() => {
+			const code = container.querySelector("pre code");
+			expect(code).not.toBeNull();
+			const classedSpans = Array.from(
+				code?.querySelectorAll("span[class]") ?? [],
+			).filter((el) => (el.getAttribute("class") ?? "").length > 0);
+			expect(classedSpans.length).toBeGreaterThan(0);
+		});
+
+		const code = container.querySelector("pre code");
+		expect(code?.textContent).toBe("const answer: number = 42;");
+		expect(code?.querySelector("[style]")).toBeNull();
 	});
 });

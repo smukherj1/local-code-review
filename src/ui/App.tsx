@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
 	CreateThreadRequest,
 	DiffFileResponse,
@@ -27,14 +27,21 @@ import {
 	type DiffLayout,
 	DiffView,
 	type DiffViewFile,
+	type DiffViewHandle,
 	type DisplayLineThread,
 } from "./components/DiffView.js";
 import { FileSidebar } from "./components/FileSidebar.js";
 import { FuzzyFinder } from "./components/FuzzyFinder.js";
+import {
+	type KeyboardShortcutHandlers,
+	KeyboardShortcutsOverlay,
+	useKeyboardShortcuts,
+} from "./components/KeyboardShortcutsOverlay.js";
 import { ReloadBanner } from "./components/ReloadBanner.js";
 import { RepoStateBanners } from "./components/RepoStateBanners.js";
 import { SubmitBar } from "./components/SubmitBar.js";
 import { ThreadCard } from "./components/ThreadCard.js";
+import { ThreadPanel } from "./components/ThreadPanel.js";
 import { WorkspaceThreads } from "./components/WorkspaceThreads.js";
 import { useUiEvents } from "./events/index.js";
 
@@ -63,9 +70,13 @@ export function App() {
 	const completeReviewMutation = useCompleteReview();
 	const loadDiffFileMutation = useLoadDiffFile();
 
+	const diffViewRef = useRef<DiffViewHandle | null>(null);
 	const [selectedPath, setSelectedPath] = useState<string | null>(null);
 	const [layout, setLayout] = useState<DiffLayout>("unified");
 	const [fuzzyOpen, setFuzzyOpen] = useState(false);
+	const [threadPanelOpen, setThreadPanelOpen] = useState(false);
+	const [activeThreadId, setActiveThreadId] = useState<number | null>(null);
+	const [shortcutsOpen, setShortcutsOpen] = useState(false);
 	const [loadedDiffFiles, setLoadedDiffFiles] = useState<
 		Record<string, DiffFileResponse>
 	>({});
@@ -216,6 +227,115 @@ export function App() {
 		await submitMutation.mutateAsync();
 	};
 
+	const handleSelectThread = useCallback(
+		(thread: ThreadDto): void => {
+			setActiveThreadId(thread.id);
+			if (thread.kind === "line") {
+				const loaded = diffPositions[String(thread.id)];
+				const targetPath = loaded?.path ?? thread.path;
+				setSelectedPath(targetPath);
+				queueMicrotask(() => {
+					diffViewRef.current?.scrollToThread(thread.id);
+				});
+			}
+		},
+		[diffPositions],
+	);
+
+	const navigablePaths = useMemo(() => {
+		const paths = files.map((file) => file.path);
+		for (const unchangedPath of commentedUnchangedPaths) {
+			paths.push(unchangedPath);
+		}
+		return paths;
+	}, [files, commentedUnchangedPaths]);
+
+	const shortcutHandlers = useMemo<KeyboardShortcutHandlers>(() => {
+		const stepFile = (delta: 1 | -1): void => {
+			if (navigablePaths.length === 0) {
+				return;
+			}
+			const currentIdx =
+				selectedFile !== null ? navigablePaths.indexOf(selectedFile.path) : -1;
+			const nextIdx =
+				currentIdx < 0
+					? 0
+					: (currentIdx + delta + navigablePaths.length) %
+						navigablePaths.length;
+			const target = navigablePaths[nextIdx];
+			if (target !== undefined) {
+				setSelectedPath(target);
+			}
+		};
+
+		const stepThread = (delta: 1 | -1): void => {
+			if (allThreads.length === 0) {
+				return;
+			}
+			const currentIdx =
+				activeThreadId !== null
+					? allThreads.findIndex((t) => t.id === activeThreadId)
+					: -1;
+			const nextIdx =
+				currentIdx < 0
+					? delta > 0
+						? 0
+						: allThreads.length - 1
+					: (currentIdx + delta + allThreads.length) % allThreads.length;
+			const target = allThreads[nextIdx];
+			if (target !== undefined) {
+				handleSelectThread(target);
+			}
+		};
+
+		const resolveActiveThread = (): void => {
+			const target =
+				allThreads.find((t) => t.id === activeThreadId) ??
+				selectedFileThreads[0]?.thread ??
+				null;
+			if (target === null) {
+				return;
+			}
+			const hasSubmitted = target.comments.some((c) => c.state === "submitted");
+			if (!hasSubmitted || target.status !== "open") {
+				return;
+			}
+			void setPendingStatusMutation.mutateAsync({
+				threadId: target.id,
+				change: "resolve",
+			});
+		};
+
+		return {
+			onNextFile: () => stepFile(1),
+			onPrevFile: () => stepFile(-1),
+			onNextHunk: () => diffViewRef.current?.nextHunk(),
+			onPrevHunk: () => diffViewRef.current?.prevHunk(),
+			onNextThread: () => stepThread(1),
+			onPrevThread: () => stepThread(-1),
+			onStartComment: () => diffViewRef.current?.startComment(),
+			onSubmit: () => {
+				if (draftCount > 0 && !submitMutation.isPending) {
+					void submitMutation.mutateAsync();
+				}
+			},
+			onResolveThread: resolveActiveThread,
+			onToggleHelp: () => setShortcutsOpen((prev) => !prev),
+		};
+	}, [
+		navigablePaths,
+		selectedFile,
+		allThreads,
+		activeThreadId,
+		selectedFileThreads,
+		draftCount,
+		submitMutation,
+		setPendingStatusMutation,
+		handleSelectThread,
+	]);
+
+	useKeyboardShortcuts(shortcutHandlers, !fuzzyOpen && completeDialog === null);
+
 	const handleCompleteReview = async (): Promise<void> => {
 		setCompleteError(null);
 		try {
@@ -302,6 +422,22 @@ export function App() {
 						onClick={() => setFuzzyOpen(true)}
 					>
 						Go to file
+					</button>
+					<button
+						type="button"
+						className={styles.goToFileButton}
+						aria-pressed={threadPanelOpen}
+						onClick={() => setThreadPanelOpen((prev) => !prev)}
+					>
+						Threads ({allThreads.length})
+					</button>
+					<button
+						type="button"
+						className={styles.goToFileButton}
+						aria-label="Keyboard shortcuts"
+						onClick={() => setShortcutsOpen(true)}
+					>
+						?
 					</button>
 					<SubmitBar
 						draftCount={draftCount}
@@ -421,9 +557,20 @@ export function App() {
 							onLoadAnyway={handleLoadAnyway}
 							isLoadingCollapsed={loadDiffFileMutation.isPending}
 							loadCollapsedError={loadCollapsedError}
+							navRef={diffViewRef}
 						/>
 					)}
 				</main>
+
+				{threadPanelOpen && (
+					<ThreadPanel
+						threads={allThreads}
+						positions={diffPositions}
+						selectedThreadId={activeThreadId}
+						onSelectThread={handleSelectThread}
+						onClose={() => setThreadPanelOpen(false)}
+					/>
+				)}
 			</div>
 
 			<CompleteReviewDialog
@@ -444,6 +591,11 @@ export function App() {
 				files={treeFiles}
 				onSelect={setSelectedPath}
 				onClose={() => setFuzzyOpen(false)}
+			/>
+
+			<KeyboardShortcutsOverlay
+				open={shortcutsOpen}
+				onClose={() => setShortcutsOpen(false)}
 			/>
 		</div>
 	);
