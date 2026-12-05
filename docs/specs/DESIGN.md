@@ -255,7 +255,7 @@ All routes are under `/api/v1/`. There are three separate route trees, each with
 | `health`, `control/*` | Bearer token | — | `GET health` (reports the Workspace), `POST control/shutdown` |
 
 - **Contracts.** Requests and responses are validated with Zod schemas from `src/shared`. The API returns structured data only. Formatting the `pending` text is the CLI's job.
-- **Errors** share one shape, `{ error: { code, message } }`, where `code` is a closed `ErrorCode` enum in `shared`: `not-found` (404), `invalid-state` (409, such as editing a submitted Comment or Drafting a status change on a never-submitted Thread), `base-missing` (409, creating the first Thread against a Base that no longer exists), `open-threads` (409, completing with Open Threads and no confirmation; carries the Open Thread ids and Draft count) and `thread-in-completed-review` (410). A malformed body gets 400 with the Zod issue. To the Author, a never-submitted Thread is `not-found`.
+- **Errors** share one shape, `{ error: { code, message } }`, where `code` is a closed `ErrorCode` enum in `shared`: `unauthorized` (401, missing or wrong cookie or bearer token), `forbidden` (403, a failed `Host` or `Origin` check), `internal` (500, details only in the server log), `not-found` (404, also any unknown route), `invalid-state` (409, such as editing a submitted Comment or Drafting a status change on a never-submitted Thread), `base-missing` (409, creating the first Thread against a Base that no longer exists), `open-threads` (409, completing with Open Threads and no confirmation; carries the Open Thread ids and Draft count) and `thread-in-completed-review` (410). A malformed body gets 400 with the Zod issue. To the Author, a never-submitted Thread is `not-found`.
 - **Agent label.** The CLI sends the agent's label (`--as` / `LCR_AGENT`) in the `X-Lcr-Agent` header: 1–64 printable characters, defaulting to `agent`.
 - **SSE.** The browser opens one `EventSource` on `GET /api/v1/ui/events`. It is authenticated by the cookie, like any other `ui/*` route.
   - The handler subscribes to the EventBus (§5.2) and writes each event to the open response.
@@ -277,10 +277,10 @@ All routes are under `/api/v1/`. There are three separate route trees, each with
 
 - **Descriptor.** Once the server is listening, it atomically writes `<data>/server.json` (`{pid, port, token, workspace, version, startedAt}`, mode `0600`) and updates `<data>/workspace.json` (`{workspace, lastStartedAt}`, mode `0600`) for manual orphan inspection (DS3). Because the CLI and server ship together, CLI commands (other than `lcr server stop`) check `server.json`'s `version` against their own and exit non-zero on a mismatch, prompting the user to restart the server (`lcr server stop` then `lcr server start`) or ensure both are on the same version.
 - **Liveness.** "A server is running" means `GET /api/v1/health` answers with the token and reports the same Workspace. A pid check alone isn't enough, because pids get reused.
-- **Startup race.** Concurrent starts are serialised with an `O_EXCL` lock file. A stale lock or descriptor whose health check fails is taken over.
+- **Startup race.** Concurrent starts are serialised with an `O_EXCL` lock file, `<data>/start.lock`, holding the starter's pid. A start that finds the lock held waits for it, then checks again for a healthy server. A lock whose pid is dead or that is older than 30 s, and a descriptor whose health check fails, are taken over.
 - **URL.** `lcr server start` always prints the tokenised URL to stderr, and opens the browser to it unless `--no-open-browser` is given.
 - **Already running (W3).** `lcr server start` does the same for the running server and exits 0.
-- **Stop.** `lcr server stop` calls the authenticated `POST /api/v1/control/shutdown` rather than sending a signal, so it also works on Windows (best-effort). A graceful shutdown deletes `server.json` and best-effort updates `workspace.json` with `lastStoppedAt`.
+- **Stop.** `lcr server stop` calls the authenticated `POST /api/v1/control/shutdown` rather than sending a signal, so it also works on Windows (best-effort). A graceful shutdown (also on SIGINT/SIGTERM) deletes `server.json` and updates `workspace.json` with `lastStoppedAt` before the shutdown request is answered, then closes the server. With no server running, `lcr server stop` says so and exits 0.
 
 ### 5.8 Logging
 
@@ -339,7 +339,7 @@ All routes are under `/api/v1/`. There are three separate route trees, each with
 - **Runner.** Vitest under Node, for both the server and the UI. CI runs on Node only (ADR 0004).
 - **Unit tests** cover the review rules: lifecycle, Threads and Submission, waiting-on, to-do list and anchor relocation. They are pure functions, so the tests need no fakes. Unit tests sit next to their source as `*.test.ts(x)`.
 - **Service tests** run against a real `node:sqlite` database and real git repos in temp dirs. Fakes are used only to inject failures, such as a Store whose commit throws.
-- **HTTP tests** run in-process through Hono's `app.request()`. A real socket is used only where the CLI or process management is involved (start, stop, the start lock, SSE, `lcr agent *` as a child process).
+- **HTTP tests** run in-process through Hono's `app.request()`. A real socket is used only where the CLI or process management is involved (start, stop, the start lock, SSE, `lcr agent *` as a child process). For those, a Vitest global setup bundles `src/main.ts` once with `bun build` into `node_modules/.cache/lcr-test/lcr.js`, and the tests run it under Node.
 - **UI component tests** use Vitest with @testing-library/react and happy-dom.
 - **Integration tests** (`tests/integration/`) build real git repos in temp dirs. Cases include:
   - renames to untracked paths

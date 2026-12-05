@@ -5,6 +5,14 @@ export const PACKAGE_NAME = "lcr";
 
 export type { Anchor, Relocation, Side } from "./anchor.js";
 export { ANCHOR_CONTEXT_LINES } from "./anchor.js";
+export {
+	API_PREFIX,
+	ErrorBody,
+	ErrorCode,
+	HealthResponse,
+	PACKAGE_VERSION,
+	ServerDescriptor,
+} from "./api.js";
 export type {
 	DiffLine,
 	DiffLineKind,
@@ -22,3 +30,10 @@ export type {
 	ThreadStatus,
 	TodoEmptyReason,
 } from "./review.js";
+export type {
+	FindServerOptions,
+	ServerHandle,
+	StartResult,
+	StartServerOptions,
+	TextSink,
+} from "./server.js";

@@ -152,7 +152,7 @@ Mark each sub-milestone's status line `[x]` when it is done. Delete this file on
 
 ## M5: Server process, HTTP skeleton and security
 
-- [ ] Status
+- [x] Status
 
 **APIs**
 - `src/server/main.ts`:
@@ -213,7 +213,7 @@ Mark each sub-milestone's status line `[x]` when it is done. Delete this file on
   - `PATCH comments/:id {body}` and `DELETE comments/:id` work on Drafts only. A delete can delete the Thread or discard the Review.
   - `POST submit` returns `{ submissionId, submitted, statusChanges: { applied, skipped } }`.
   - `GET events` is the SSE stream from the EventBus.
-- `ErrorCode` adds `not-found`, `invalid-state` and `base-missing`.
+- `ErrorCode` adds `invalid-state` and `base-missing` (`unauthorized`, `forbidden`, `not-found` and `internal` exist since M5).
 
 **Tests**
 - [integration] Service, with a real Store and a real git repo:
@@ -249,6 +249,7 @@ Mark each sub-milestone's status line `[x]` when it is done. Delete this file on
   - `--as <label>` or `LCR_AGENT`. The help for `resolve` encourages a closing Comment (ST2).
   - `src/cli/format.ts`: `formatPending(response): string` and `formatThread(thread): string`. They produce plain text for an LLM: id, anchor, code with line numbers or the Outdated note with the snapshot, and the Comment history (P2).
 - `ErrorCode` adds `thread-in-completed-review`.
+- This replaces the M5 placeholder `lcr agent pending`, which only finds the server (to check its version) and then fails.
 
 **Tests**
 - [integration] Real server and CLI as a child process:
