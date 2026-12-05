@@ -1,6 +1,5 @@
 import type { Context, Hono } from "hono";
 import { streamSSE } from "hono/streaming";
-import type { z } from "zod";
 import {
 	AddCommentRequestSchema,
 	API_PREFIX,
@@ -9,6 +8,7 @@ import {
 	FileQuerySchema,
 } from "../../shared/index.js";
 import type { EventBus, ReviewService } from "../services/index.js";
+import { parseJsonBody, parseThreadIdParam } from "./parse.js";
 import { errorResponse } from "./security.js";
 
 /**
@@ -106,64 +106,6 @@ export function registerUiRoutes(
 	});
 
 	app.get(`${uiPrefix}/events`, (c) => handleUiEvents(c, bus));
-}
-
-/**
- * Result of parsing and validating a JSON request body against a Zod schema.
- */
-type ParsedBody<T> =
-	| { readonly ok: true; readonly data: T }
-	| { readonly ok: false; readonly response: Response };
-
-/**
- * Parses JSON from `c.req` and validates it against `schema`, returning a 400 `invalid-request`
- * response with Zod issues on failure.
- */
-async function parseJsonBody<T>(
-	c: Context,
-	schema: z.ZodType<T>,
-): Promise<ParsedBody<T>> {
-	let raw: unknown;
-	try {
-		raw = await c.req.json();
-	} catch {
-		return {
-			ok: false,
-			response: errorResponse(
-				c,
-				400,
-				"invalid-request",
-				"Request body must be valid JSON.",
-			),
-		};
-	}
-
-	const parsed = schema.safeParse(raw);
-	if (!parsed.success) {
-		return {
-			ok: false,
-			response: errorResponse(
-				c,
-				400,
-				"invalid-request",
-				"Request body failed validation.",
-				parsed.error.issues,
-			),
-		};
-	}
-
-	return { ok: true, data: parsed.data };
-}
-
-/**
- * Parses a positive integer Thread id route parameter, returning `null` for non-integer values.
- */
-function parseThreadIdParam(raw: string): number | null {
-	if (!/^[1-9]\d*$/.test(raw)) {
-		return null;
-	}
-	const parsed = Number(raw);
-	return Number.isSafeInteger(parsed) ? parsed : null;
 }
 
 /**

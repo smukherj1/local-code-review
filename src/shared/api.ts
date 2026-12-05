@@ -15,6 +15,7 @@ export const API_PREFIX = "/api/v1";
  * - `"not-found"` (404): No route or resource matches the request.
  * - `"invalid-state"` (409): Operation is disallowed in the resource's current state.
  * - `"base-missing"` (409): The Base SHA supplied when starting a Review no longer exists.
+ * - `"thread-in-completed-review"` (410): Target Thread belongs to a Completed Review.
  * - `"internal"` (500): An unexpected server failure; details are in the server log.
  */
 export const ErrorCode = z.enum([
@@ -24,6 +25,7 @@ export const ErrorCode = z.enum([
 	"not-found",
 	"invalid-state",
 	"base-missing",
+	"thread-in-completed-review",
 	"internal",
 ]);
 

@@ -232,7 +232,7 @@ Mark each sub-milestone's status line `[x]` when it is done. Delete this file on
 
 ## M7: Author API and `lcr agent` commands
 
-- [ ] Status
+- [x] Status
 
 **APIs**
 - Routes under `agent/*` (bearer auth, acting as the Author; the label comes from the `X-Lcr-Agent` header, 1–64 printable characters, default `agent`):

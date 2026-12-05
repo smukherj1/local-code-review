@@ -5,6 +5,7 @@ import {
 	type ReviewService,
 	ServiceError,
 } from "../services/index.js";
+import { registerAgentRoutes } from "./agent-routes.js";
 import {
 	bearerAuth,
 	cookieAuth,
@@ -95,8 +96,11 @@ export function createApp(options: AppOptions): Hono {
 		return c.json({ ok: true });
 	});
 
-	if (services.review !== undefined && services.bus !== undefined) {
-		registerUiRoutes(app, services.review, services.bus);
+	if (services.review !== undefined) {
+		registerAgentRoutes(app, services.review);
+		if (services.bus !== undefined) {
+			registerUiRoutes(app, services.review, services.bus);
+		}
 	}
 
 	app.get("/", async (c, next) => {
@@ -156,7 +160,12 @@ function requestLogger(log: LogFn): MiddlewareHandler {
  * Maps a `ServiceError` to its corresponding HTTP status and `ErrorBody`.
  */
 function mapServiceError(c: Context, error: ServiceError): Response {
-	const status = error.code === "not-found" ? 404 : 409;
+	let status: 404 | 409 | 410 = 409;
+	if (error.code === "not-found") {
+		status = 404;
+	} else if (error.code === "thread-in-completed-review") {
+		status = 410;
+	}
 	return errorResponse(c, status, error.code, error.message);
 }
 

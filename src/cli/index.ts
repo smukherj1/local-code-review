@@ -8,6 +8,7 @@ import {
 	type StartServerOptions,
 	type TextSink,
 } from "../shared/index.js";
+import { registerAgentCommands } from "./agent.js";
 
 /**
  * Everything the CLI needs from the outside world, injected so tests can replace it.
@@ -104,18 +105,9 @@ function buildProgram(deps: CliDeps, state: RunState): Command {
 			state.exitCode = await serverStop(deps);
 		});
 
-	const agent = program
-		.command("agent")
-		.description("Commands for the coding agent (the Author)");
-
-	agent
-		.command("pending")
-		.description("List the Threads waiting on the Author")
-		.action(async () => {
-			// Finding the server checks its version; the request itself arrives in M7.
-			await deps.findRunningServer(deps.cwd, { env: deps.env });
-			throw new Error("lcr agent pending is not implemented yet");
-		});
+	registerAgentCommands(program, deps, (code) => {
+		state.exitCode = code;
+	});
 
 	return program;
 }

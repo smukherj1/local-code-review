@@ -49,11 +49,15 @@ export type ServerProcess = {
 export function runCliProcess(
 	cliPath: string,
 	args: readonly string[],
-	options: { readonly cwd: string; readonly env: NodeJS.ProcessEnv },
+	options: {
+		readonly cwd: string;
+		readonly env: NodeJS.ProcessEnv;
+		readonly stdin?: string;
+	},
 ): Promise<CliRun> {
 	const [command, commandArgs] = commandFor(cliPath, args);
 	return new Promise((resolve) => {
-		execFile(
+		const child = execFile(
 			command,
 			commandArgs,
 			{ cwd: options.cwd, env: options.env, encoding: "utf8" },
@@ -67,6 +71,9 @@ export function runCliProcess(
 				});
 			},
 		);
+		if (options.stdin !== undefined) {
+			child.stdin?.end(options.stdin, "utf8");
+		}
 	});
 }
 

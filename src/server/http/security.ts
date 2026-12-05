@@ -55,7 +55,7 @@ export function tokenMatches(
  */
 export function errorResponse(
 	c: Context,
-	status: 400 | 401 | 403 | 404 | 409 | 500,
+	status: 400 | 401 | 403 | 404 | 409 | 410 | 500,
 	code: ErrorCode,
 	message: string,
 	issues?: readonly unknown[],

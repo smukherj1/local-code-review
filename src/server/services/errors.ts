@@ -3,8 +3,13 @@
  * - `"not-found"`: Target Thread or Comment does not exist in the active Review.
  * - `"invalid-state"`: Operation is disallowed in the resource's current state (e.g. editing a submitted Comment).
  * - `"base-missing"`: Supplied Base SHA no longer exists in the repository when starting a Review.
+ * - `"thread-in-completed-review"`: Target Thread belongs to a Completed Review (410).
  */
-export type ServiceErrorCode = "not-found" | "invalid-state" | "base-missing";
+export type ServiceErrorCode =
+	| "not-found"
+	| "invalid-state"
+	| "base-missing"
+	| "thread-in-completed-review";
 
 /**
  * Structured domain error thrown by `ReviewService` and mapped by `http` to 404/409 responses.

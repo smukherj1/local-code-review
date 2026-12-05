@@ -98,7 +98,7 @@ describe("ReviewService [integration]", () => {
 		expect(olderBase).not.toBe(currentHead);
 
 		await assertRepoUntouched(repo, async () => {
-			expect(service.author.pending()).toEqual({
+			expect(await service.author.pending()).toEqual({
 				kind: "empty",
 				reason: "no-active-review",
 			});
@@ -125,7 +125,7 @@ describe("ReviewService [integration]", () => {
 			expect(stateBefore.threads).toHaveLength(1);
 			expect(stateBefore.waitingOnReviewer).toBe(0);
 
-			expect(service.author.pending()).toEqual({
+			expect(await service.author.pending()).toEqual({
 				kind: "empty",
 				reason: "nothing-submitted",
 			});
@@ -145,10 +145,13 @@ describe("ReviewService [integration]", () => {
 
 			const stateAfter = service.reviewer.getState();
 			expect(stateAfter.threads[0]?.waitingOn).toBe("author");
-			expect(service.author.pending()).toEqual({
-				kind: "items",
-				threadIds: [thread.id],
-			});
+			const pendingAfter = await service.author.pending();
+			expect(pendingAfter.kind).toBe("items");
+			if (pendingAfter.kind === "items") {
+				expect(pendingAfter.threads.map((item) => item.id)).toEqual([
+					thread.id,
+				]);
+			}
 		});
 	});
 

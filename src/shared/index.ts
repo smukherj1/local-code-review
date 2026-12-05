@@ -3,6 +3,27 @@
  */
 export const PACKAGE_NAME = "lcr";
 
+export type {
+	AuthorAnchor,
+	AuthorPendingResponse,
+	AuthorStatusRequest,
+	AuthorStatusResponse,
+	AuthorThread,
+	AuthorThreadCode,
+} from "./agent-api.js";
+export {
+	AGENT_LABEL_HEADER,
+	AgentLabelSchema,
+	AuthorAnchorSchema,
+	AuthorPendingResponseSchema,
+	AuthorStatusRequestSchema,
+	AuthorStatusResponseSchema,
+	AuthorThreadCodeSchema,
+	AuthorThreadSchema,
+	DEFAULT_AGENT_LABEL,
+	MAX_AGENT_LABEL_LENGTH,
+	TodoEmptyReasonSchema,
+} from "./agent-api.js";
 export type { Anchor, Relocation, Side } from "./anchor.js";
 export { ANCHOR_CONTEXT_LINES } from "./anchor.js";
 export {

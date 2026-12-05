@@ -1,20 +1,26 @@
-import type {
-	CommentDto,
-	CreateThreadRequest,
-	DeleteCommentResponse,
-	DiffResponse,
-	FileContent,
-	FileQuery,
-	ReviewerStateResponse,
-	SubmitResponse,
-	ThreadDto,
-	ThreadPosition,
+import {
+	ANCHOR_CONTEXT_LINES,
+	type AuthorPendingResponse,
+	type AuthorStatusResponse,
+	type AuthorThread,
+	type AuthorThreadCode,
+	type CommentDto,
+	type CreateThreadRequest,
+	type DeleteCommentResponse,
+	type DiffResponse,
+	type FileContent,
+	type FileQuery,
+	type PendingStatusChange,
+	type ReviewerStateResponse,
+	type SubmitResponse,
+	type ThreadDto,
+	type ThreadPosition,
 } from "../../shared/index.js";
 import type { Vcs } from "../io/vcs/index.js";
 import {
-	type AuthorTodoResult,
 	authorTodo,
 	DraftDeletionError,
+	planAuthorStatus,
 	planDraftDeletion,
 	planSubmission,
 	type ReviewState,
@@ -25,6 +31,7 @@ import {
 } from "../review/index.js";
 import type {
 	CommentRecord,
+	LineThreadRecord,
 	ReviewRecord,
 	Store,
 	StoreRead,
@@ -137,9 +144,66 @@ export interface ReviewerService {
  */
 export interface AuthorService {
 	/**
-	 * Computes the Author's current to-do list or empty reason for the active Review (P1, P2, R5).
+	 * Syncs against the active Review's Base and returns the Author's to-do Threads with
+	 * current code excerpts and submitted Comments, or the reason the list is empty (P1, P2, R5).
 	 */
-	pending(): AuthorTodoResult;
+	pending(): Promise<AuthorPendingResponse>;
+
+	/**
+	 * Syncs against the active Review's Base and returns one submitted Thread with its code
+	 * excerpt and submitted Comments (P2).
+	 *
+	 * @param threadId - Workspace-wide numeric sequence identifier of the Thread.
+	 * @returns The `AuthorThread` payload.
+	 * @throws {ServiceError} `"not-found"` if missing or never submitted; `"thread-in-completed-review"`
+	 *   if the Thread belongs to a Completed Review.
+	 */
+	getThread(threadId: number): Promise<AuthorThread>;
+
+	/**
+	 * Immediately posts a submitted Author Comment on a Thread and publishes `thread-changed` (S4, ST3).
+	 * Posting on a Resolved Thread leaves it Resolved.
+	 *
+	 * @param threadId - Numeric sequence identifier of the target Thread.
+	 * @param body - Markdown body of the Author Comment.
+	 * @param label - Self-reported Author label (e.g. from `X-Lcr-Agent`).
+	 * @returns The created submitted `CommentDto`.
+	 * @throws {ServiceError} `"not-found"` if missing or never submitted; `"thread-in-completed-review"`
+	 *   if the Thread belongs to a Completed Review.
+	 */
+	addComment(threadId: number, body: string, label: string): CommentDto;
+
+	/**
+	 * Immediately resolves a Thread (idempotently) and optionally posts a closing Comment (ST2).
+	 *
+	 * @param threadId - Numeric sequence identifier of the target Thread.
+	 * @param label - Self-reported Author label recorded as resolver and Comment author.
+	 * @param body - Optional Markdown closing Comment.
+	 * @returns `{ thread, changed }` where `changed` is `false` if already Resolved.
+	 * @throws {ServiceError} `"not-found"` if missing or never submitted; `"thread-in-completed-review"`
+	 *   if the Thread belongs to a Completed Review.
+	 */
+	resolve(
+		threadId: number,
+		label: string,
+		body?: string,
+	): Promise<AuthorStatusResponse>;
+
+	/**
+	 * Immediately reopens a Resolved Thread (idempotently) and optionally posts a Comment (ST2).
+	 *
+	 * @param threadId - Numeric sequence identifier of the target Thread.
+	 * @param label - Self-reported Author label recorded on the optional Comment.
+	 * @param body - Optional Markdown reopening Comment.
+	 * @returns `{ thread, changed }` where `changed` is `false` if already Open.
+	 * @throws {ServiceError} `"not-found"` if missing or never submitted; `"thread-in-completed-review"`
+	 *   if the Thread belongs to a Completed Review.
+	 */
+	reopen(
+		threadId: number,
+		label: string,
+		body?: string,
+	): Promise<AuthorStatusResponse>;
 }
 
 /**
@@ -186,7 +250,37 @@ export function createReviewService(
 	};
 
 	const author: AuthorService = {
-		pending: () => computeAuthorPending(store),
+		pending: () => runSyncExclusive(() => computeAuthorPending(store, vcs)),
+		getThread: (threadId) =>
+			runSyncExclusive(() => getAuthorThread(store, vcs, threadId)),
+		addComment: (threadId, body, label) =>
+			addAuthorComment(store, bus, now, newId, threadId, body, label),
+		resolve: (threadId, label, body) =>
+			applyAuthorStatusChange(
+				store,
+				vcs,
+				bus,
+				runSyncExclusive,
+				now,
+				newId,
+				threadId,
+				"resolve",
+				label,
+				body,
+			),
+		reopen: (threadId, label, body) =>
+			applyAuthorStatusChange(
+				store,
+				vcs,
+				bus,
+				runSyncExclusive,
+				now,
+				newId,
+				threadId,
+				"reopen",
+				label,
+				body,
+			),
 	};
 
 	return { reviewer, author };
@@ -657,15 +751,346 @@ function collectAffectedThreadIds(
 }
 
 /**
- * Computes the Author's to-do result for the active Review (or `"no-active-review"`).
+ * Syncs and computes the Author's to-do list with code excerpts and submitted Comments (P1, P2).
  */
-function computeAuthorPending(store: StoreRead): AuthorTodoResult {
+async function computeAuthorPending(
+	store: Store,
+	vcs: Vcs,
+): Promise<AuthorPendingResponse> {
 	const review = store.getActiveReview();
 	if (review === null) {
-		return authorTodo(null);
+		return { kind: "empty", reason: "no-active-review" };
 	}
-	const { reviewState } = loadReviewBundle(store, review);
-	return authorTodo(reviewState);
+
+	const diff = await vcs.sync(review.baseSha);
+	const { threads, commentsByThread, reviewState } = loadReviewBundle(
+		store,
+		review,
+	);
+	const todo = authorTodo(reviewState);
+	if (todo.kind === "empty") {
+		return todo;
+	}
+
+	const threadsById = new Map(threads.map((thread) => [thread.id, thread]));
+	const linesCache = new Map<string, readonly string[] | null>();
+	const authorThreads: AuthorThread[] = [];
+
+	for (const threadId of todo.threadIds) {
+		const thread = threadsById.get(threadId);
+		if (thread === undefined) {
+			continue;
+		}
+		const submitted = (commentsByThread.get(threadId) ?? []).filter(
+			(comment) => comment.state === "submitted",
+		);
+		authorThreads.push(
+			await buildAuthorThread(
+				vcs,
+				review.baseSha,
+				diff.snapshot,
+				thread,
+				submitted,
+				linesCache,
+			),
+		);
+	}
+
+	return { kind: "items", threads: authorThreads };
+}
+
+/**
+ * Syncs and returns a single Author-visible Thread with its code excerpt and submitted Comments.
+ */
+async function getAuthorThread(
+	store: Store,
+	vcs: Vcs,
+	threadId: number,
+): Promise<AuthorThread> {
+	const { review, thread, submittedComments } = requireVisibleAuthorThread(
+		store,
+		threadId,
+	);
+	const diff = await vcs.sync(review.baseSha);
+	return buildAuthorThread(
+		vcs,
+		review.baseSha,
+		diff.snapshot,
+		thread,
+		submittedComments,
+		new Map(),
+	);
+}
+
+/**
+ * Immediately inserts a submitted Author Comment on a visible Thread and publishes after commit.
+ */
+function addAuthorComment(
+	store: Store,
+	bus: EventBus,
+	now: () => number,
+	newId: () => string,
+	threadId: number,
+	body: string,
+	label: string,
+): CommentDto {
+	const comment = store.transaction((tx) => {
+		requireVisibleAuthorThread(tx, threadId);
+		return tx.createComment({
+			id: newId(),
+			threadId,
+			role: "author",
+			label,
+			body,
+			state: "submitted",
+			submissionId: null,
+			createdAt: now(),
+		});
+	});
+
+	bus.publish({ type: "thread-changed", id: threadId });
+	return comment;
+}
+
+/**
+ * Immediately resolves or reopens a visible Thread (with optional closing/reopening Comment),
+ * publishes `thread-changed` after commit, and returns `{ thread, changed }`.
+ */
+async function applyAuthorStatusChange(
+	store: Store,
+	vcs: Vcs,
+	bus: EventBus,
+	runSyncExclusive: <T>(fn: () => Promise<T>) => Promise<T>,
+	now: () => number,
+	newId: () => string,
+	threadId: number,
+	change: PendingStatusChange,
+	label: string,
+	body?: string,
+): Promise<AuthorStatusResponse> {
+	const committed = store.transaction((tx) => {
+		const { review, thread, submittedComments } = requireVisibleAuthorThread(
+			tx,
+			threadId,
+		);
+		const { changed } = planAuthorStatus(thread, change);
+		const timestamp = now();
+		const updatedComments = [...submittedComments];
+
+		if (body !== undefined) {
+			updatedComments.push(
+				tx.createComment({
+					id: newId(),
+					threadId,
+					role: "author",
+					label,
+					body,
+					state: "submitted",
+					submissionId: null,
+					createdAt: timestamp,
+				}),
+			);
+		}
+
+		if (changed) {
+			if (change === "resolve") {
+				tx.updateThreadStatus({
+					threadId,
+					status: "resolved",
+					resolvedByRole: "author",
+					resolvedByLabel: label,
+					resolvedAt: timestamp,
+				});
+			} else {
+				tx.updateThreadStatus({
+					threadId,
+					status: "open",
+					reopenedAt: timestamp,
+				});
+			}
+		}
+
+		const updatedThread = tx.getThread(threadId);
+		if (updatedThread === null) {
+			throw new ServiceError(
+				"not-found",
+				`Thread #${threadId} was not found after status update.`,
+			);
+		}
+
+		return { review, updatedThread, updatedComments, changed };
+	});
+
+	if (committed.changed || body !== undefined) {
+		bus.publish({ type: "thread-changed", id: threadId });
+	}
+
+	let snapshot: string | null = null;
+	if (
+		committed.updatedThread.kind === "line" &&
+		!committed.updatedThread.outdated
+	) {
+		const diff = await runSyncExclusive(() =>
+			vcs.sync(committed.review.baseSha),
+		);
+		snapshot = diff.snapshot;
+	}
+
+	const authorThread = await buildAuthorThread(
+		vcs,
+		committed.review.baseSha,
+		snapshot,
+		committed.updatedThread,
+		committed.updatedComments,
+		new Map(),
+	);
+	return { thread: authorThread, changed: committed.changed };
+}
+
+/**
+ * Verifies that `threadId` exists, belongs to the active Review (not a Completed Review),
+ * and has at least one submitted Comment so it is visible to Authors.
+ */
+function requireVisibleAuthorThread(
+	store: StoreRead,
+	threadId: number,
+): {
+	readonly review: ReviewRecord;
+	readonly thread: ThreadRecord;
+	readonly submittedComments: readonly CommentRecord[];
+} {
+	const thread = store.getThread(threadId);
+	if (thread === null) {
+		throw new ServiceError("not-found", `Thread #${threadId} was not found.`);
+	}
+	const review = store.getReview(thread.reviewId);
+	if (review === null) {
+		throw new ServiceError("not-found", `Thread #${threadId} was not found.`);
+	}
+	if (review.completedAt !== null) {
+		throw new ServiceError(
+			"thread-in-completed-review",
+			`Thread #${threadId} belongs to a Completed Review.`,
+		);
+	}
+	const submittedComments = store
+		.listCommentsByThread(threadId)
+		.filter((comment) => comment.state === "submitted");
+	// Never-submitted Draft Threads are invisible to Authors (S1, DESIGN §5.6).
+	if (submittedComments.length === 0) {
+		throw new ServiceError("not-found", `Thread #${threadId} was not found.`);
+	}
+	return { review, thread, submittedComments };
+}
+
+/**
+ * Projects a stored Thread and its submitted Comments into an `AuthorThread`, loading the
+ * current code excerpt from `snapshot` (or `baseSha`) when the Thread is a non-Outdated Line Thread.
+ */
+async function buildAuthorThread(
+	vcs: Vcs,
+	baseSha: string,
+	snapshot: string | null,
+	thread: ThreadRecord,
+	submittedComments: readonly CommentRecord[],
+	linesCache: Map<string, readonly string[] | null>,
+): Promise<AuthorThread> {
+	const waiting = waitingOn({
+		status: thread.status,
+		comments: submittedComments,
+	});
+
+	if (thread.kind === "workspace") {
+		return {
+			id: thread.id,
+			anchor: "workspace",
+			outdated: false,
+			code: null,
+			status: thread.status,
+			waitingOn: waiting,
+			comments: [...submittedComments],
+		};
+	}
+
+	const code = await readAuthorThreadCode(
+		vcs,
+		baseSha,
+		snapshot,
+		thread,
+		linesCache,
+	);
+	return {
+		id: thread.id,
+		anchor: {
+			path: thread.curPath,
+			side: thread.side,
+			start: thread.curStart,
+			end: thread.curEnd,
+		},
+		outdated: thread.outdated,
+		code,
+		status: thread.status,
+		waitingOn: waiting,
+		comments: [...submittedComments],
+	};
+}
+
+/**
+ * Extracts `{ before, lines, after }` from the synced tree for a non-Outdated Line Thread,
+ * falling back to `{ snapshot }` when the Thread is Outdated or the target file cannot be read.
+ */
+async function readAuthorThreadCode(
+	vcs: Vcs,
+	baseSha: string,
+	snapshot: string | null,
+	thread: LineThreadRecord,
+	linesCache: Map<string, readonly string[] | null>,
+): Promise<AuthorThreadCode> {
+	if (thread.outdated) {
+		return { snapshot: [...thread.snapshot] };
+	}
+	const treeish = thread.side === "base" ? baseSha : snapshot;
+	if (treeish === null) {
+		return { snapshot: [...thread.snapshot] };
+	}
+
+	const cacheKey = `${treeish}:${thread.curPath}`;
+	let fileLines = linesCache.get(cacheKey);
+	if (fileLines === undefined) {
+		const content = await vcs.readFile(treeish, thread.curPath);
+		fileLines = content.kind === "text" ? splitFileLines(content.text) : null;
+		linesCache.set(cacheKey, fileLines);
+	}
+
+	if (
+		fileLines === null ||
+		thread.curStart < 1 ||
+		thread.curEnd < thread.curStart ||
+		thread.curEnd > fileLines.length
+	) {
+		return { snapshot: [...thread.snapshot] };
+	}
+
+	const beforeStart = Math.max(0, thread.curStart - 1 - ANCHOR_CONTEXT_LINES);
+	return {
+		before: fileLines.slice(beforeStart, thread.curStart - 1),
+		lines: fileLines.slice(thread.curStart - 1, thread.curEnd),
+		after: fileLines.slice(thread.curEnd, thread.curEnd + ANCHOR_CONTEXT_LINES),
+	};
+}
+
+/**
+ * Splits UTF-8 file text into lines while normalizing CRLF and ignoring a single trailing newline.
+ */
+function splitFileLines(text: string): readonly string[] {
+	if (text.length === 0) {
+		return [];
+	}
+	const normalized = text.replaceAll("\r\n", "\n");
+	const withoutTrailing = normalized.endsWith("\n")
+		? normalized.slice(0, -1)
+		: normalized;
+	return withoutTrailing.split("\n");
 }
 
 /**
