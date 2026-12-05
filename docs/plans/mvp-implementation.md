@@ -77,7 +77,7 @@ Mark each sub-milestone's status line `[x]` when it is done. Delete this file on
 
 ## M2: Anchor relocation rules
 
-- [ ] Status
+- [x] Status
 
 **APIs** (`src/server/review/anchors.ts`)
 - `relocateAnchors(anchors: Anchor[], source: AnchorSource): Relocation[]` (T3–T5).

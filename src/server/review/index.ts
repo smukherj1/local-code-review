@@ -1,4 +1,10 @@
 export {
+	ANCHOR_CONTEXT_LINES,
+	type AnchorSource,
+	type Relocation,
+	relocateAnchors,
+} from "./anchors.js";
+export {
 	type CompletionPlan,
 	DraftDeletionError,
 	type DraftDeletionErrorCode,
