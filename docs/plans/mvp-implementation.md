@@ -101,7 +101,7 @@ Mark each sub-milestone's status line `[x]` when it is done. Delete this file on
 
 ## M3: Store
 
-- [ ] Status
+- [x] Status
 
 **APIs** (`src/server/storage`)
 - `openStore(dataDir): Promise<Store>`:

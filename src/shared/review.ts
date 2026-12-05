@@ -6,6 +6,13 @@
 export type Role = "reviewer" | "author";
 
 /**
+ * Attachment kind of a Thread within a Review.
+ * - `"line"`: Line Thread anchored to a line range in a specific file.
+ * - `"workspace"`: Workspace Thread attached to the changes overall.
+ */
+export type ThreadKind = "line" | "workspace";
+
+/**
  * Resolution status of a Thread.
  * - `"open"`: The Thread's conversation is still in progress.
  * - `"resolved"`: A participant has concluded the Thread.

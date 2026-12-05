@@ -9,6 +9,7 @@ export type {
 	CommentState,
 	PendingStatusChange,
 	Role,
+	ThreadKind,
 	ThreadStatus,
 	TodoEmptyReason,
 } from "./review.js";
