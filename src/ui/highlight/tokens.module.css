@@ -1,0 +1,69 @@
+.comment {
+	color: var(--lcr-tok-comment, #6a737d);
+	font-style: italic;
+}
+
+.keyword {
+	color: var(--lcr-tok-keyword, #cf222e);
+}
+
+.string {
+	color: var(--lcr-tok-string, #0a3069);
+}
+
+.number {
+	color: var(--lcr-tok-number, #0550ae);
+}
+
+.constant {
+	color: var(--lcr-tok-constant, #0550ae);
+}
+
+.function {
+	color: var(--lcr-tok-function, #8250df);
+}
+
+.type {
+	color: var(--lcr-tok-type, #953800);
+}
+
+.variable {
+	color: var(--lcr-tok-variable, #24292f);
+}
+
+.property {
+	color: var(--lcr-tok-property, #0550ae);
+}
+
+.operator {
+	color: var(--lcr-tok-operator, #cf222e);
+}
+
+.punctuation {
+	color: var(--lcr-tok-punctuation, #57606a);
+}
+
+.tag {
+	color: var(--lcr-tok-tag, #116329);
+}
+
+.attribute {
+	color: var(--lcr-tok-attribute, #0550ae);
+}
+
+.regexp {
+	color: var(--lcr-tok-regexp, #116329);
+}
+
+.heading {
+	color: var(--lcr-tok-heading, #0550ae);
+	font-weight: 600;
+}
+
+.inserted {
+	color: var(--lcr-tok-inserted, #116329);
+}
+
+.deleted {
+	color: var(--lcr-tok-deleted, #82071e);
+}

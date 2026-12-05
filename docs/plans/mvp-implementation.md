@@ -267,7 +267,7 @@ Mark each sub-milestone's status line `[x]` when it is done. Delete this file on
 
 ## M8: UI — diff view of one file
 
-- [ ] Status
+- [x] Status
 
 **APIs** (`src/ui`)
 - `api/`: TanStack Query hooks `useReviewState()`, `useDiff()` (refetched only on Reload) and `useFile(snapshot, path, side)`.

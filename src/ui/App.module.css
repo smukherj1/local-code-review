@@ -1,0 +1,65 @@
+.shell {
+	display: flex;
+	flex-direction: column;
+	height: 100vh;
+	overflow: hidden;
+}
+
+.topbar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	padding: 8px 16px;
+	background: var(--lcr-bg-subtle);
+	border-bottom: 1px solid var(--lcr-border);
+	flex-shrink: 0;
+}
+
+.brand {
+	font-weight: 700;
+	font-size: 15px;
+	letter-spacing: -0.01em;
+}
+
+.reloadButton {
+	padding: 4px 12px;
+	border: 1px solid var(--lcr-border);
+	border-radius: 6px;
+	background: var(--lcr-bg);
+	color: var(--lcr-fg);
+	font-size: 13px;
+	font-weight: 500;
+	cursor: pointer;
+}
+
+.reloadButton:disabled {
+	opacity: 0.6;
+	cursor: default;
+}
+
+.reloadButton:hover:not(:disabled) {
+	background: var(--lcr-bg-subtle);
+}
+
+.body {
+	display: flex;
+	flex: 1;
+	min-height: 0;
+}
+
+.main {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+}
+
+.statusMessage {
+	padding: 24px 20px;
+	color: var(--lcr-fg-muted);
+}
+
+.errorMessage {
+	padding: 24px 20px;
+	color: var(--lcr-del-fg);
+}
