@@ -44,21 +44,25 @@ export function tokenMatches(
 }
 
 /**
- * Builds the JSON error response shared by every API failure: `{ error: { code, message } }`.
+ * Builds the JSON error response shared by every API failure: `{ error: { code, message, issues? } }`.
  *
  * @param c - Hono request context.
  * @param status - HTTP status code.
  * @param code - Closed error code.
  * @param message - Human-readable explanation.
+ * @param issues - Optional Zod validation issues included on `400 invalid-request` responses.
  * @returns The response to send.
  */
 export function errorResponse(
 	c: Context,
-	status: 400 | 401 | 403 | 404 | 500,
+	status: 400 | 401 | 403 | 404 | 409 | 500,
 	code: ErrorCode,
 	message: string,
+	issues?: readonly unknown[],
 ): Response {
-	return c.json({ error: { code, message } }, status);
+	const error =
+		issues === undefined ? { code, message } : { code, message, issues };
+	return c.json({ error }, status);
 }
 
 /**

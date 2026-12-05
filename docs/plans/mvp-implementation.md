@@ -195,7 +195,7 @@ Mark each sub-milestone's status line `[x]` when it is done. Delete this file on
 
 ## M6: ReviewService and the Reviewer API (diff, Threads, Drafts, Submit)
 
-- [ ] Status
+- [x] Status
 
 **APIs**
 - `src/server/services`:

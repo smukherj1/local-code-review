@@ -1,5 +1,10 @@
-import { Hono, type MiddlewareHandler } from "hono";
+import { type Context, Hono, type MiddlewareHandler } from "hono";
 import { API_PREFIX, type HealthResponse } from "../../shared/index.js";
+import {
+	type EventBus,
+	type ReviewService,
+	ServiceError,
+} from "../services/index.js";
 import {
 	bearerAuth,
 	cookieAuth,
@@ -9,6 +14,7 @@ import {
 	tokenMatches,
 } from "./security.js";
 import { serveUi } from "./static.js";
+import { registerUiRoutes } from "./ui-routes.js";
 
 /**
  * Operations the HTTP layer delegates to the rest of the server.
@@ -28,6 +34,10 @@ export type AppServices = {
 	 * @throws {Error} If recording the stop fails.
 	 */
 	shutdown(): Promise<void>;
+	/** Optional ReviewService backing `ui/*` routes (omitted only in security-only tests). */
+	readonly review?: ReviewService;
+	/** Optional EventBus streamed on `GET ui/events`. */
+	readonly bus?: EventBus;
 };
 
 /**
@@ -85,6 +95,10 @@ export function createApp(options: AppOptions): Hono {
 		return c.json({ ok: true });
 	});
 
+	if (services.review !== undefined && services.bus !== undefined) {
+		registerUiRoutes(app, services.review, services.bus);
+	}
+
 	app.get("/", async (c, next) => {
 		const presented = c.req.query("t");
 		// Without `?t=` this is a normal page load, served by the static handler below.
@@ -106,6 +120,9 @@ export function createApp(options: AppOptions): Hono {
 
 	app.notFound((c) => errorResponse(c, 404, "not-found", "Not found."));
 	app.onError((error, c) => {
+		if (error instanceof ServiceError) {
+			return mapServiceError(c, error);
+		}
 		log("error", {
 			method: c.req.method,
 			path: c.req.path,
@@ -133,6 +150,14 @@ function requestLogger(log: LogFn): MiddlewareHandler {
 			durationMs: Math.round(performance.now() - startedAt),
 		});
 	};
+}
+
+/**
+ * Maps a `ServiceError` to its corresponding HTTP status and `ErrorBody`.
+ */
+function mapServiceError(c: Context, error: ServiceError): Response {
+	const status = error.code === "not-found" ? 404 : 409;
+	return errorResponse(c, status, error.code, error.message);
 }
 
 /**

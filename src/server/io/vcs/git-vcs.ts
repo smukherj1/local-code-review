@@ -71,6 +71,7 @@ export async function createGitVcs(
 
 	return {
 		currentBase: () => resolveCurrentBase(workspace, gitEnv),
+		baseExists: (base) => checkBaseTreeExists(workspace, gitEnv, base),
 		sync: (base) =>
 			syncWorkspaceSnapshot(
 				workspace,
@@ -172,6 +173,24 @@ async function resolveCurrentBase(
 		);
 	}
 	return emptyTreeSha;
+}
+
+/**
+ * Checks whether `base` resolves to an existing tree object (`<base>^{tree}`).
+ */
+async function checkBaseTreeExists(
+	workspace: Workspace,
+	gitEnv: NodeJS.ProcessEnv,
+	base: Sha,
+): Promise<boolean> {
+	if (!isValidTreeish(base)) {
+		return false;
+	}
+	const result = await runGit(["cat-file", "-e", `${base}^{tree}`], {
+		cwd: workspace.path,
+		env: gitEnv,
+	});
+	return result.exitCode === 0;
 }
 
 /**

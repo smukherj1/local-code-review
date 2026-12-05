@@ -9,28 +9,36 @@ export const API_PREFIX = "/api/v1";
 
 /**
  * Closed set of machine-readable error codes returned in API error bodies.
+ * - `"invalid-request"` (400): Request body, query, or path parameter failed schema validation.
  * - `"unauthorized"` (401): The cookie or bearer token is missing or wrong (SEC2).
  * - `"forbidden"` (403): The `Host` or `Origin` header failed the security checks (SEC3).
  * - `"not-found"` (404): No route or resource matches the request.
+ * - `"invalid-state"` (409): Operation is disallowed in the resource's current state.
+ * - `"base-missing"` (409): The Base SHA supplied when starting a Review no longer exists.
  * - `"internal"` (500): An unexpected server failure; details are in the server log.
  */
 export const ErrorCode = z.enum([
+	"invalid-request",
 	"unauthorized",
 	"forbidden",
 	"not-found",
+	"invalid-state",
+	"base-missing",
 	"internal",
 ]);
 
 /** Machine-readable error code; see `ErrorCode` for the members. */
 export type ErrorCode = z.infer<typeof ErrorCode>;
 
-/** Body of every API error response: `{ error: { code, message } }`. */
+/** Body of every API error response: `{ error: { code, message, issues? } }`. */
 export const ErrorBody = z.object({
 	error: z.object({
 		/** Closed error classification. */
 		code: ErrorCode,
 		/** Human-readable explanation of what failed. */
 		message: z.string(),
+		/** Optional Zod validation issues included on `400 invalid-request` responses. */
+		issues: z.array(z.unknown()).optional(),
 	}),
 });
 

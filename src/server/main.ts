@@ -15,7 +15,12 @@ import {
 	type TextSink,
 } from "../shared/index.js";
 import { createApp, type LogFn } from "./http/index.js";
-import { resolveWorkspace, workspaceDataDir } from "./io/vcs/index.js";
+import {
+	createGitVcs,
+	resolveWorkspace,
+	type Workspace,
+	workspaceDataDir,
+} from "./io/vcs/index.js";
 import {
 	acquireStartLock,
 	ensureDataDir,
@@ -26,6 +31,8 @@ import {
 	removeDescriptor,
 	writeDescriptor,
 } from "./process/index.js";
+import { createEventBus, createReviewService } from "./services/index.js";
+import { openStore } from "./storage/index.js";
 
 /**
  * Failure codes of `findRunningServer`.
@@ -103,7 +110,7 @@ export async function startServer(
 		if (raced !== null) {
 			return reportRunning(raced, options);
 		}
-		return await launch(workspace.path, dataDir, options);
+		return await launch(workspace, dataDir, env, options);
 	} finally {
 		await release();
 	}
@@ -183,35 +190,54 @@ function reportRunning(
 }
 
 /**
- * Binds the HTTP server, writes the descriptor files and announces the URL.
+ * Opens the Store and VCS adapters, binds the HTTP server, writes the descriptor files,
+ * and announces the URL.
  *
  * Precondition: this process holds the start lock and no healthy server runs.
  */
 async function launch(
-	workspacePath: string,
+	workspace: Workspace,
 	dataDir: string,
+	env: NodeJS.ProcessEnv,
 	options: StartServerOptions,
 ): Promise<StartResult> {
+	const workspacePath = workspace.path;
 	const token = randomBytes(TOKEN_BYTES).toString("base64url");
 	const log = jsonLogger(options.log);
 	const startedAt = Date.now();
 
-	// The app needs the port for its Host check, which is only known after binding.
+	const store = await openStore(dataDir);
+	let vcs: Awaited<ReturnType<typeof createGitVcs>>;
+	let port: number;
 	let app: Hono | undefined;
 	const server = createServer(
-		getRequestListener((request, env) => {
+		getRequestListener((request, requestEnv) => {
 			if (app === undefined) {
 				return new Response("Starting", { status: 503 });
 			}
-			return app.fetch(request, env);
+			return app.fetch(request, requestEnv);
 		}),
 	);
-	const port = await listen(server);
+
+	try {
+		vcs = await createGitVcs(workspace, dataDir, env);
+		port = await listen(server);
+	} catch (error) {
+		store.close();
+		throw error;
+	}
+
+	const bus = createEventBus();
+	const review = createReviewService({ store, vcs, bus });
 
 	const lifecycle = createLifecycle(server, async () => {
+		bus.close();
 		await removeDescriptor(dataDir, token);
 		await recordStop(dataDir, workspacePath, Date.now());
 		log("stopped", { workspace: workspacePath });
+	});
+	void lifecycle.closed.finally(() => {
+		store.close();
 	});
 
 	app = createApp({
@@ -226,6 +252,8 @@ async function launch(
 				pid: process.pid,
 			}),
 			shutdown: lifecycle.stop,
+			review,
+			bus,
 		},
 	});
 
@@ -240,8 +268,10 @@ async function launch(
 		});
 		await recordStart(dataDir, workspacePath, startedAt);
 	} catch (error) {
+		bus.close();
 		server.close();
 		server.closeAllConnections();
+		store.close();
 		throw new Error(`Failed to record the server in "${dataDir}".`, {
 			cause: error,
 		});

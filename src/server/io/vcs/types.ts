@@ -79,6 +79,16 @@ export interface Vcs {
 	currentBase(): Promise<Sha>;
 
 	/**
+	 * Checks whether `base` resolves to an existing tree object in the repository (`<base>^{tree}`).
+	 * Used to verify a browser-supplied Base SHA before pinning a new Review (R2, DS5).
+	 *
+	 * @param base - Commit or empty-tree SHA to verify.
+	 * @returns `true` if `base` resolves to a valid tree, `false` if missing or invalid.
+	 * @throws {VcsError} If spawning `git` fails unexpectedly.
+	 */
+	baseExists(base: Sha): Promise<boolean>;
+
+	/**
 	 * Captures an immutable snapshot tree of the working tree (staged, unstaged, and untracked
 	 * non-ignored changes) into lcr's private object store and diffs `base` against it (ADR 0005).
 	 *
