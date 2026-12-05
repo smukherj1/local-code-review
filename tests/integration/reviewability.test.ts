@@ -173,7 +173,7 @@ describe("M14 reviewability limits [integration]", () => {
 					review: service,
 					bus,
 				},
-				uiDir: dataDir,
+				ui: { kind: "dir", dir: dataDir },
 				log: () => undefined,
 			});
 
@@ -369,7 +369,7 @@ describe("M14 reviewability limits [integration]", () => {
 					review: service,
 					bus,
 				},
-				uiDir: dataDir,
+				ui: { kind: "dir", dir: dataDir },
 				log: () => undefined,
 			});
 

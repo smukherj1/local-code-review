@@ -290,7 +290,7 @@ describe("M13 repository states [integration]", () => {
 				review: service,
 				bus,
 			},
-			uiDir,
+			ui: { kind: "dir", dir: uiDir },
 			log: () => undefined,
 		});
 

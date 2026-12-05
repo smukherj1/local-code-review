@@ -10,12 +10,14 @@
 		"lcr": "dist/lcr.js"
 	},
 	"files": [
-		"dist"
+		"dist/lcr.js",
+		"dist/ui"
 	],
 	"scripts": {
 		"build:cli": "bun build src/main.ts --target=node --format=esm --outfile=dist/lcr.js && chmod +x dist/lcr.js",
+		"build:cli-bin": "bun run build:ui && bun scripts/build-cli-bin.ts",
 		"build:ui": "vite build",
-		"build": "rm -rf dist && bun run build:cli && bun run build:ui",
+		"build": "rm -rf dist && bun run build:cli && bun run build:ui && bun scripts/build-cli-bin.ts",
 		"typecheck": "tsc --noEmit && tsc -p src/ui/tsconfig.json --noEmit",
 		"lint": "biome check .",
 		"boundaries": "depcruise src --config .dependency-cruiser.cjs",

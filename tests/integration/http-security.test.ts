@@ -28,7 +28,7 @@ beforeAll(async () => {
 	app = createApp({
 		token: TOKEN,
 		port: PORT,
-		uiDir,
+		ui: { kind: "dir", dir: uiDir },
 		log: () => undefined,
 		services: {
 			health: () => ({ workspace: "/ws", version: "1.2.3", pid: 42 }),

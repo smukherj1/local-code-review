@@ -131,7 +131,7 @@ describe("M15 full-file view, tree, and file-access safety [integration]", () =>
 					review,
 					bus,
 				},
-				uiDir: path.join(dataDir, "no-ui"),
+				ui: { kind: "dir", dir: path.join(dataDir, "no-ui") },
 				log: () => undefined,
 			});
 

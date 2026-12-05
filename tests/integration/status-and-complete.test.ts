@@ -83,7 +83,7 @@ async function setupAppFixture() {
 	const app = createApp({
 		token: TOKEN,
 		port: PORT,
-		uiDir: path.join(dataDir, "no-ui"),
+		ui: { kind: "dir", dir: path.join(dataDir, "no-ui") },
 		log: () => undefined,
 		services: {
 			health: () => ({ workspace: workspace.path, version: "0.0.1", pid: 1 }),

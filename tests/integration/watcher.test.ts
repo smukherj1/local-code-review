@@ -197,7 +197,7 @@ describe("watcher [integration]", () => {
 		const app = createApp({
 			token,
 			port,
-			uiDir: dataDir,
+			ui: { kind: "dir", dir: dataDir },
 			log: () => undefined,
 			services: {
 				health: () => ({

@@ -14,7 +14,7 @@ import {
 	hostCheck,
 	tokenMatches,
 } from "./security.js";
-import { serveUi } from "./static.js";
+import { serveUi, type UiSource } from "./static.js";
 import { registerUiRoutes } from "./ui-routes.js";
 
 /**
@@ -59,8 +59,8 @@ export type AppOptions = {
 	readonly port: number;
 	/** Operations behind the routes. */
 	readonly services: AppServices;
-	/** Absolute path of the built UI (`dist/ui/`). A missing directory serves no UI. */
-	readonly uiDir: string;
+	/** Directory or embedded asset map for the built UI. A missing source serves no UI. */
+	readonly ui: UiSource;
 	/** Structured logger. */
 	readonly log: LogFn;
 };
@@ -75,11 +75,11 @@ export type AppOptions = {
  * - `health`, `agent/*`, `control/*`: bearer auth, and any `Origin` is rejected.
  * - Every other non-API path: the static UI with a strict CSP.
  *
- * @param options - Token, port, services, UI directory and logger.
+ * @param options - Token, port, services, UI source and logger.
  * @returns The Hono app; pass `app.fetch` to a Node HTTP listener or call `app.request()` in tests.
  */
 export function createApp(options: AppOptions): Hono {
-	const { token, port, services, uiDir, log } = options;
+	const { token, port, services, ui: uiSource, log } = options;
 	const app = new Hono();
 
 	app.use("*", requestLogger(log));
@@ -119,7 +119,7 @@ export function createApp(options: AppOptions): Hono {
 		return c.redirect("/", 303);
 	});
 
-	const ui = serveUi(uiDir);
+	const ui = serveUi(uiSource);
 	app.use("*", (c, next) => (isApiPath(c.req.path) ? next() : ui(c, next)));
 
 	app.notFound((c) => errorResponse(c, 404, "not-found", "Not found."));

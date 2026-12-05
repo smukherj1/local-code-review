@@ -332,7 +332,8 @@ All routes are under `/api/v1/`. There are three separate route trees, each with
 - **Build.**
   - `bun build src/main.ts --target=node --format=esm` produces `dist/lcr.js`, with a node shebang and every dependency inlined.
   - `vite build`, with `root` set to `src/ui`, produces `dist/ui/`.
-- **Package.** `"bin": {"lcr": "dist/lcr.js"}`, `"files": ["dist"]`, `"engines": {"node": ">=24"}`, no `dependencies` (C4). The npm package name is still open (PRD §13.1).
+  - `bun scripts/build-cli-bin.ts` (`build:cli-bin`) compiles a self-contained host-platform `dist/lcr` binary via `Bun.build({ compile })`, replacing `src/server/http/embedded-ui.ts` with `with { type: "file" }` imports for every file in `dist/ui/`.
+- **Package.** `"bin": {"lcr": "dist/lcr.js"}`, `"files": ["dist/lcr.js", "dist/ui"]` (so `dist/lcr` is never packed), `"engines": {"node": ">=24"}`, no `dependencies` (C4). The npm package name is still open (PRD §13.1).
 
 ## 9. Testing
 

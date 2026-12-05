@@ -49,6 +49,7 @@ describe("packaging [e2e]", () => {
 
 		expect(entries).toContain("package/dist/lcr.js");
 		expect(entries).toContain("package/dist/ui/index.html");
+		expect(entries).not.toContain("package/dist/lcr");
 
 		for (const entry of entries) {
 			expect(entry.endsWith(".node")).toBe(false);

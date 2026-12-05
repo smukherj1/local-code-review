@@ -14,7 +14,7 @@ import {
 	type StartServerOptions,
 	type TextSink,
 } from "../shared/index.js";
-import { createApp, type LogFn } from "./http/index.js";
+import { createApp, EMBEDDED_UI, type LogFn } from "./http/index.js";
 import {
 	createGitVcs,
 	resolveWorkspace,
@@ -262,7 +262,10 @@ async function launch(
 	app = createApp({
 		token,
 		port,
-		uiDir: path.join(import.meta.dirname, "ui"),
+		ui:
+			EMBEDDED_UI !== null
+				? { kind: "embedded", assets: EMBEDDED_UI }
+				: { kind: "dir", dir: path.join(import.meta.dirname, "ui") },
 		log,
 		services: {
 			health: () => ({
