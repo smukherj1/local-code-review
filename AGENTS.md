@@ -1,7 +1,3 @@
-## Agent skills
-
-### Issue tracker
-
 # Documents
 
 ## Specs
@@ -10,15 +6,16 @@ Documents describing the current state are in docs/specs. Always update these af
 
 - [PRD](docs/specs/PRD.md)
 - [Technical design](docs/specs/DESIGN.md)
+- [API reference](docs/specs/API.md)
 - [Glossary](GLOSSARY.md)
 - [ADRs](docs/adr)
 
 ## Plans
 
-Documents describing work in progress. Always mark these as done after executing on parts
-of a plan or remove them after fully executing the plan:
+Location: docs/plans
 
-- [mvp-implementation.md](docs/plans/mvp-implementation.md)
+Documents describing work in progress. Always mark these as done after executing on parts
+of a plan or remove them after fully executing the plan.
 
 ## Verification
 

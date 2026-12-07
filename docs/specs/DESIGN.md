@@ -5,10 +5,11 @@
 | **Status** | Draft 1 |
 | **Date** | 2026-11-28 |
 | **Requirements** | [PRD.md](./PRD.md). Requirement ids (D1, T4, SEC2, …) refer to it. |
+| **API** | [API.md](./API.md). HTTP routes, schemas, auth, security headers, and error contracts. |
 | **Vocabulary** | [GLOSSARY.md](../../GLOSSARY.md) |
 | **Decisions** | [adr/](../adr/) |
 
-This document covers the high-level design of the MVP: the technology stack, the components and what each is responsible for, and the constraints they must respect. It sets out shape and rules, not exact schemas or routes, which will settle during implementation.
+This document covers the high-level design of the MVP: the technology stack, the components and what each is responsible for, and the constraints they must respect. Exact HTTP routes, request/response schemas, authentication, and error contracts live in [API.md](./API.md).
 
 ## 1. Hard constraints
 
@@ -246,32 +247,13 @@ The Watcher runs inside the server process. Its only job is to tell the UI that 
 
 ### 5.6 HTTP layer (`src/server/http`)
 
-All routes are under `/api/v1/`. There are three separate route trees, each with its own authentication, and the role is implied by the tree:
+All HTTP endpoints, schemas, authentication, security middleware, error codes, SSE event formats, and the browser token handshake are specified in [API.md](./API.md). Architecturally, the HTTP adapter is responsible for:
 
-| Tree | Auth | Acts as | Shape |
-|---|---|---|---|
-| `ui/*` | Cookie | Reviewer | `GET state` (Review, Threads with Comments and the Reviewer's Drafts, waiting-on count), `GET diff` (syncs; returns the diff, its Base, its snapshot id and Thread positions), `GET diff/file?snapshot&path` (hunks of one collapsed file, for **Load anyway**), `GET file?snapshot&path&side`, `GET tree?snapshot`; `POST threads` (the first one starts the Review), `POST threads/:id/comments`, `PATCH`/`DELETE comments/:id` (Drafts only); `PUT`/`DELETE threads/:id/pending-status` (Drafted resolve or reopen); `POST submit`; `POST review/complete`; `GET events` (SSE) |
-| `agent/*` | Bearer token | Author | `GET pending` (syncs), `GET threads/:id` (syncs), `POST threads/:id/comments`, `POST threads/:id/resolve`, `POST threads/:id/reopen` (both immediate, returning `changed`) |
-| `health`, `control/*` | Bearer token | — | `GET health` (reports the Workspace), `POST control/shutdown` |
-
-- **Contracts.** Requests and responses are validated with Zod schemas from `src/shared`. The API returns structured data only. Formatting the `pending` text is the CLI's job.
-- **Errors** share one shape, `{ error: { code, message } }`, where `code` is a closed `ErrorCode` enum in `shared`: `unauthorized` (401, missing or wrong cookie or bearer token), `forbidden` (403, a failed `Host` or `Origin` check), `internal` (500, details only in the server log), `not-found` (404, also any unknown route), `invalid-state` (409, such as editing a submitted Comment or Drafting a status change on a never-submitted Thread), `base-missing` (409, creating the first Thread against a Base that no longer exists), `open-threads` (409, completing with Open Threads and no confirmation; carries the Open Thread ids and Draft count) and `thread-in-completed-review` (410). A malformed body gets 400 with the Zod issue. To the Author, a never-submitted Thread is `not-found`.
-- **Agent label.** The CLI sends the agent's label (`--as` / `LCR_AGENT`) in the `X-Lcr-Agent` header: 1–64 printable characters, defaulting to `agent`.
-- **SSE.** The browser opens one `EventSource` on `GET /api/v1/ui/events`. It is authenticated by the cookie, like any other `ui/*` route.
-  - The handler subscribes to the EventBus (§5.2) and writes each event to the open response.
-  - Events carry nothing beyond ids, and the client refetches, so the REST endpoints stay the only source of truth.
-  - Only the UI subscribes. `agent/*` has no event stream (P3).
-- **Security middleware (SEC1–SEC3):**
-  - The server binds `127.0.0.1` on a random free port (W4).
-  - `Host` must be exactly `127.0.0.1:<port>` or `localhost:<port>`.
-  - Every non-GET request on cookie-authenticated (`ui/*`) routes must have `Origin` equal to `http://<Host>`. Bearer-authenticated (`agent/*`, `control/*`) routes reject any request carrying an `Origin` header. No CORS headers are ever sent.
-- **Browser token handshake (SEC2):**
-  1. The browser opens `http://127.0.0.1:<port>/?t=<token>`.
-  2. The server checks the token and sets `lcr_<port>=<token>` with `HttpOnly; SameSite=Strict; Path=/`. The cookie name includes the port because cookies are scoped by host, not port, and every lcr server shares `127.0.0.1`.
-  3. The server answers with a 303 redirect to `/`, which removes the token from the address bar.
-  4. The token is 32 random bytes, base64url-encoded, and new on every launch.
-- **File-access safety.** `file` and `tree` read blobs from the Base or snapshot tree, never files on disk, so they only serve paths that are tracked, or untracked but not ignored. They answer 404 for `..`, absolute paths and paths not in the tree, so ignored files such as `.env` can't be fetched. A symlink is never followed: its response is its target text.
-- **Static UI.** The server serves `dist/ui/`, resolved relative to `import.meta.url`, with a strict CSP: `default-src 'self'; connect-src 'self'`, no inline scripts. Shiki renders tokens as React elements (or CSS classes) rather than raw HTML with inline `style` attributes. This enforces C5 and C8 in the browser.
+- **Role-separated route trees under `/api/v1/`:** cookie-authenticated `ui/*` routes act as the Reviewer, bearer-authenticated `agent/*` routes act as the Author, and bearer-authenticated `health` / `control/*` routes handle process lifecycle.
+- **Validation & structured data:** requests and responses use shared Zod contracts from `src/shared`, returning structured JSON only (formatting `pending` text is the CLI's job).
+- **Localhost security (SEC1–SEC3):** binds `127.0.0.1` on an ephemeral port, enforces `Host` and `Origin` checks with no CORS headers, and exchanges the startup URL token for a per-port `HttpOnly; SameSite=Strict` cookie.
+- **SSE bridge:** subscribes to `EventBus` (§5.2) and streams lightweight invalidations to the browser on `GET /api/v1/ui/events`, keeping REST endpoints the sole source of truth (`agent/*` has no event stream, P3).
+- **File-access safety & static UI:** `ui/file` and `ui/tree` read blobs strictly from git trees (never disk), and static assets are served from `dist/ui/` (or embedded in the standalone binary) with a strict same-origin CSP (C5, C8). Shiki renders tokens as React elements / CSS classes rather than inline-styled HTML.
 
 ### 5.7 Server process (`src/server/process`)
 
@@ -365,6 +347,5 @@ All routes are under `/api/v1/`. There are three separate route trees, each with
 These are recorded so nobody assumes them settled:
 
 - **Keeping snapshots.** In the MVP, snapshot trees last only as long as the server process (§5.3). Keeping them, for v1's per-Submission working-tree snapshots (PRD §14.1), is deferred. The private object directory (ADR 0005, ADR 0006) is the leading candidate.
-- **Exact payload schemas and the `pending` text layout.** These settle during implementation, within the shape in §5.6 and §6.
 - **File logging and opt-in telemetry export** (§5.8).
 - **Per-agent skills paths** (PRD §13.2) and **the npm package name** (PRD §13.1). The MVP ships the skill paths as provisional and the package as `private` until both are checked and chosen. Publishing to npm is outside the MVP build.
