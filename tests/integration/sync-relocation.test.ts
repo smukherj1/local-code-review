@@ -6,10 +6,7 @@ import {
 	createGitVcs,
 	resolveWorkspace,
 } from "../../src/server/io/vcs/index.js";
-import {
-	createEventBus,
-	createReviewService,
-} from "../../src/server/services/index.js";
+import { createReviewService } from "../../src/server/services/index.js";
 import { openStore } from "../../src/server/storage/index.js";
 import {
 	API_PREFIX,
@@ -47,7 +44,7 @@ function makeNumberedFile(prefix = "line"): string {
 }
 
 /**
- * Sets up a real git repo, real SQLite Store, real Git Vcs, EventBus, and ReviewService.
+ * Sets up a real git repo, real SQLite Store, real Git Vcs, and ReviewService.
  */
 async function setupServiceFixture(files: Readonly<Record<string, string>>) {
 	const repo = await makeRepo({
@@ -65,8 +62,7 @@ async function setupServiceFixture(files: Readonly<Record<string, string>>) {
 	});
 
 	const vcs = await createGitVcs(workspace, dataDir);
-	const bus = createEventBus();
-	const service = createReviewService({ store, vcs, bus });
+	const service = createReviewService({ store, vcs });
 	const baseSha = (await repo.git(["rev-parse", "HEAD"])).trim();
 
 	return { repo, store, vcs, service, baseSha };

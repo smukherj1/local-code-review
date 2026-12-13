@@ -1,5 +1,4 @@
-import type { Context, Hono } from "hono";
-import { streamSSE } from "hono/streaming";
+import type { Hono } from "hono";
 import {
 	AddCommentRequestSchema,
 	API_PREFIX,
@@ -11,7 +10,7 @@ import {
 	SetPendingStatusRequestSchema,
 	TreeQuerySchema,
 } from "../../shared/index.js";
-import type { EventBus, ReviewService } from "../services/index.js";
+import type { ReviewService } from "../services/index.js";
 import { parseJsonBody, parseThreadIdParam } from "./parse.js";
 import { errorResponse } from "./security.js";
 
@@ -22,13 +21,8 @@ import { errorResponse } from "./security.js";
  *
  * @param app - Hono application instance.
  * @param review - Application service handling Reviewer operations.
- * @param bus - In-process EventBus streamed by `GET ui/events`.
  */
-export function registerUiRoutes(
-	app: Hono,
-	review: ReviewService,
-	bus: EventBus,
-): void {
+export function registerUiRoutes(app: Hono, review: ReviewService): void {
 	const uiPrefix = `${API_PREFIX}/ui`;
 
 	app.get(`${uiPrefix}/state`, (c) => c.json(review.reviewer.getState()));
@@ -190,8 +184,6 @@ export function registerUiRoutes(
 		const result = review.reviewer.completeReview(parsed.data.confirm);
 		return c.json(result);
 	});
-
-	app.get(`${uiPrefix}/events`, (c) => handleUiEvents(c, bus));
 }
 
 /**
@@ -209,40 +201,4 @@ function parseBooleanQueryParam(value: string | undefined): unknown {
 		return false;
 	}
 	return value;
-}
-
-/**
- * Streams `EventBus` invalidation events over SSE until the client disconnects or the bus closes.
- */
-function handleUiEvents(c: Context, bus: EventBus): Response {
-	return streamSSE(c, async (stream) => {
-		let resolveClosed: () => void = () => undefined;
-		const closed = new Promise<void>((resolve) => {
-			resolveClosed = resolve;
-		});
-
-		const unsubscribeEvents = bus.subscribe((event) => {
-			void stream
-				.writeSSE({
-					event: event.type,
-					data: JSON.stringify(event),
-				})
-				.catch(() => {
-					// Disconnect cleanup runs in onAbort.
-				});
-		});
-
-		const cleanup = (): void => {
-			unsubscribeEvents();
-			unsubscribeClose();
-			resolveClosed();
-		};
-
-		const unsubscribeClose = bus.onClose(cleanup);
-		stream.onAbort(cleanup);
-
-		// Flush SSE headers immediately so EventSource/fetch resolves before the first event fires.
-		await stream.write(": connected\n\n");
-		await closed;
-	});
 }

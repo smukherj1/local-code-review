@@ -90,7 +90,6 @@ export type {
 	ThreadPosition,
 	TreeQuery,
 	TreeResponse,
-	UiEvent,
 } from "./ui-api.js";
 export {
 	AddCommentRequestSchema,
@@ -115,5 +114,4 @@ export {
 	ThreadStatusSchema,
 	TreeQuerySchema,
 	TreeResponseSchema,
-	UiEventSchema,
 } from "./ui-api.js";

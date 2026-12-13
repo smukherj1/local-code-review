@@ -48,7 +48,6 @@ import type {
 	ThreadRecord,
 } from "../storage/index.js";
 import { ServiceError } from "./errors.js";
-import type { EventBus } from "./event-bus.js";
 import { ulid } from "./ulid.js";
 
 /**
@@ -59,8 +58,6 @@ export type ReviewServiceOptions = {
 	readonly store: Store;
 	/** Read-only VCS adapter for snapshot diffs, Base verification, and blob reads. */
 	readonly vcs: Vcs;
-	/** In-process EventBus notified only after transactions commit (C7). */
-	readonly bus: EventBus;
 	/** Clock returning epoch milliseconds; defaults to `Date.now`. */
 	readonly now?: () => number;
 	/** Internal ULID generator for Reviews, Comments, and Submissions; defaults to `ulid`. */
@@ -270,8 +267,8 @@ export interface AuthorService {
 }
 
 /**
- * Application service coordinating Review rules, Store transactions, VCS syncs, and EventBus
- * notifications with strict role separation between `reviewer` and `author` (DESIGN §5.2).
+ * Application service coordinating Review rules, Store transactions, and VCS syncs
+ * with strict role separation between `reviewer` and `author` (DESIGN §5.2).
  */
 export type ReviewService = {
 	/** Operations available to the browser UI acting as the Reviewer. */
@@ -281,19 +278,18 @@ export type ReviewService = {
 };
 
 /**
- * Creates a `ReviewService` wired to `store`, `vcs`, and `bus`.
+ * Creates a `ReviewService` wired to `store` and `vcs`.
  *
- * Every mutation executes inside a single `store.transaction()` and publishes EventBus
- * invalidations only after that transaction commits (C7). Syncs are serialized behind an
+ * Every mutation executes inside a single `store.transaction()`. Syncs are serialized behind an
  * in-process mutex so concurrent `getDiff()` calls never clash on the private scratch index.
  *
- * @param options - Store, Vcs, EventBus, and optional clock/id generators.
+ * @param options - Store, Vcs, and optional clock/id generators.
  * @returns `{ reviewer, author }` service surfaces.
  */
 export function createReviewService(
 	options: ReviewServiceOptions,
 ): ReviewService {
-	const { store, vcs, bus } = options;
+	const { store, vcs } = options;
 	const now = options.now ?? Date.now;
 	const newId = options.newId ?? ulid;
 	const runSyncExclusive = createAsyncMutex();
@@ -310,7 +306,6 @@ export function createReviewService(
 			createThreadWithReview(
 				store,
 				vcs,
-				bus,
 				runSyncExclusive,
 				loadedDiffCache,
 				now,
@@ -318,16 +313,15 @@ export function createReviewService(
 				input,
 			),
 		addComment: (threadId, body) =>
-			addDraftComment(store, bus, now, newId, threadId, body),
+			addDraftComment(store, now, newId, threadId, body),
 		editComment: (commentId, body) =>
-			editDraftComment(store, bus, now, commentId, body),
-		deleteComment: (commentId) => deleteDraftComment(store, bus, commentId),
+			editDraftComment(store, now, commentId, body),
+		deleteComment: (commentId) => deleteDraftComment(store, commentId),
 		setPendingStatus: (threadId, change) =>
-			setThreadPendingStatus(store, bus, threadId, change),
-		clearPendingStatus: (threadId) =>
-			clearThreadPendingStatus(store, bus, threadId),
-		submit: () => submitActiveReview(store, bus, now, newId),
-		completeReview: (confirm) => completeActiveReview(store, bus, now, confirm),
+			setThreadPendingStatus(store, threadId, change),
+		clearPendingStatus: (threadId) => clearThreadPendingStatus(store, threadId),
+		submit: () => submitActiveReview(store, now, newId),
+		completeReview: (confirm) => completeActiveReview(store, now, confirm),
 	};
 
 	const author: AuthorService = {
@@ -335,12 +329,11 @@ export function createReviewService(
 		getThread: (threadId) =>
 			runSyncExclusive(() => getAuthorThread(store, vcs, threadId)),
 		addComment: (threadId, body, label) =>
-			addAuthorComment(store, bus, now, newId, threadId, body, label),
+			addAuthorComment(store, now, newId, threadId, body, label),
 		resolve: (threadId, label, body) =>
 			applyAuthorStatusChange(
 				store,
 				vcs,
-				bus,
 				runSyncExclusive,
 				now,
 				newId,
@@ -353,7 +346,6 @@ export function createReviewService(
 			applyAuthorStatusChange(
 				store,
 				vcs,
-				bus,
 				runSyncExclusive,
 				now,
 				newId,
@@ -491,8 +483,6 @@ async function loadDiffFile(
  * Runs `vcs.sync(base)`, loads candidate working-tree blobs from the frozen snapshot tree,
  * relocates all Line Threads of the active Review via `relocateAnchors`, and writes their
  * updated `cur_*` and `outdated` fields in a single Store transaction (T4, T5, D6).
- *
- * Publishes nothing to the EventBus (DESIGN §5.2).
  */
 async function syncAndRelocate(store: Store, vcs: Vcs): Promise<SyncResult> {
 	const review = store.getActiveReview();
@@ -697,13 +687,11 @@ async function listSnapshotTree(
 
 /**
  * Verifies Base (if starting a Review), creates the Review/Thread/opening Draft in one
- * transaction, immediately syncs and relocates anchors for Line Threads (T4, T5, D6),
- * and publishes invalidations after commit.
+ * transaction, and immediately syncs and relocates anchors for Line Threads (T4, T5, D6).
  */
 async function createThreadWithReview(
 	store: Store,
 	vcs: Vcs,
-	bus: EventBus,
 	runSyncExclusive: <T>(fn: () => Promise<T>) => Promise<T>,
 	loadedDiffCache: LoadedDiffCache,
 	now: () => number,
@@ -725,7 +713,7 @@ async function createThreadWithReview(
 				)
 			: null;
 
-	const { thread, reviewStarted } = store.transaction((tx) =>
+	const { thread } = store.transaction((tx) =>
 		insertThreadInTx(tx, now(), newId, input, baseToPin, resolvedBasePath),
 	);
 
@@ -737,12 +725,6 @@ async function createThreadWithReview(
 			resultThread = toThreadDto(relocated, thread.comments);
 		}
 	}
-
-	if (reviewStarted) {
-		bus.publish({ type: "review-changed" });
-	}
-	bus.publish({ type: "thread-changed", id: resultThread.id });
-	bus.publish({ type: "drafts-changed" });
 
 	return resultThread;
 }
@@ -865,17 +847,16 @@ function insertThreadInTx(
 }
 
 /**
- * Appends a Reviewer Draft Comment to an active Review's Thread and publishes after commit.
+ * Appends a Reviewer Draft Comment to an active Review's Thread.
  */
 function addDraftComment(
 	store: Store,
-	bus: EventBus,
 	now: () => number,
 	newId: () => string,
 	threadId: number,
 	body: string,
 ): CommentDto {
-	const comment = store.transaction((tx) => {
+	return store.transaction((tx) => {
 		const review = tx.getActiveReview();
 		const thread = tx.getThread(threadId);
 		if (review === null || thread === null || thread.reviewId !== review.id) {
@@ -895,23 +876,18 @@ function addDraftComment(
 			createdAt: now(),
 		});
 	});
-
-	bus.publish({ type: "thread-changed", id: threadId });
-	bus.publish({ type: "drafts-changed" });
-	return comment;
 }
 
 /**
- * Edits a Draft Comment body in the active Review and publishes after commit.
+ * Edits a Draft Comment body in the active Review.
  */
 function editDraftComment(
 	store: Store,
-	bus: EventBus,
 	now: () => number,
 	commentId: string,
 	body: string,
 ): CommentDto {
-	const updated = store.transaction((tx) => {
+	return store.transaction((tx) => {
 		const comment = tx.getComment(commentId);
 		if (comment === null) {
 			throw new ServiceError("not-found", `Comment "${commentId}" not found.`);
@@ -934,22 +910,16 @@ function editDraftComment(
 		tx.updateCommentBody(commentId, body, timestamp);
 		return { ...comment, body, updatedAt: timestamp };
 	});
-
-	bus.publish({ type: "thread-changed", id: updated.threadId });
-	bus.publish({ type: "drafts-changed" });
-	return updated;
 }
 
 /**
- * Deletes a Draft Comment (and possibly its Thread or the never-submitted Review) and publishes
- * invalidations after commit.
+ * Deletes a Draft Comment (and possibly its Thread or the never-submitted Review).
  */
 function deleteDraftComment(
 	store: Store,
-	bus: EventBus,
 	commentId: string,
 ): DeleteCommentResponse {
-	const result = store.transaction((tx) => {
+	return store.transaction((tx) => {
 		const comment = tx.getComment(commentId);
 		if (comment === null) {
 			throw new ServiceError("not-found", `Comment "${commentId}" not found.`);
@@ -978,14 +948,6 @@ function deleteDraftComment(
 
 		return { action, threadId: comment.threadId };
 	});
-
-	if (result.action === "discard-review") {
-		bus.publish({ type: "review-changed" });
-	} else {
-		bus.publish({ type: "thread-changed", id: result.threadId });
-	}
-	bus.publish({ type: "drafts-changed" });
-	return result;
 }
 
 /**
@@ -1006,22 +968,21 @@ function runDraftDeletionPlan(
 }
 
 /**
- * Atomically submits all Reviewer Drafts in the active Review and publishes after commit.
+ * Atomically submits all Reviewer Drafts in the active Review.
  */
 function submitActiveReview(
 	store: Store,
-	bus: EventBus,
 	now: () => number,
 	newId: () => string,
 ): SubmitResponse {
-	const committed = store.transaction((tx) => {
+	return store.transaction((tx) => {
 		const review = tx.getActiveReview();
 		if (review === null) {
 			throw new ServiceError("invalid-state", "No active Review to submit.");
 		}
 
 		const timestamp = now();
-		const { commentsByThread, reviewState } = loadReviewBundle(tx, review);
+		const { reviewState } = loadReviewBundle(tx, review);
 		const plan = planSubmission(reviewState, timestamp);
 		if (isEmptySubmissionPlan(plan)) {
 			throw new ServiceError(
@@ -1039,38 +1000,26 @@ function submitActiveReview(
 		tx.submitComments(plan.commentIdsToSubmit, submissionId);
 		applySubmissionStatusChanges(tx, plan);
 
-		const affectedThreadIds = collectAffectedThreadIds(plan, commentsByThread);
 		return {
-			response: {
-				submissionId,
-				submitted: plan.commentIdsToSubmit.length,
-				statusChanges: {
-					applied: plan.appliedStatusChanges.length,
-					skipped: plan.skippedStatusChanges.length,
-				},
+			submissionId,
+			submitted: plan.commentIdsToSubmit.length,
+			statusChanges: {
+				applied: plan.appliedStatusChanges.length,
+				skipped: plan.skippedStatusChanges.length,
 			},
-			affectedThreadIds,
 		};
 	});
-
-	for (const threadId of committed.affectedThreadIds) {
-		bus.publish({ type: "thread-changed", id: threadId });
-	}
-	bus.publish({ type: "drafts-changed" });
-	return committed.response;
 }
 
 /**
- * Validates and saves a Reviewer's drafted pending status change on a Thread, then publishes
- * invalidations after commit (ST2).
+ * Validates and saves a Reviewer's drafted pending status change on a Thread (ST2).
  */
 function setThreadPendingStatus(
 	store: Store,
-	bus: EventBus,
 	threadId: number,
 	change: PendingStatusChange,
 ): ThreadDto {
-	const updated = store.transaction((tx) => {
+	return store.transaction((tx) => {
 		const review = tx.getActiveReview();
 		const thread = tx.getThread(threadId);
 		if (review === null || thread === null || thread.reviewId !== review.id) {
@@ -1090,22 +1039,13 @@ function setThreadPendingStatus(
 		tx.setPendingStatus(threadId, change);
 		return toThreadDto({ ...thread, pendingStatus: change }, comments);
 	});
-
-	bus.publish({ type: "thread-changed", id: threadId });
-	bus.publish({ type: "drafts-changed" });
-	return updated;
 }
 
 /**
- * Clears a Reviewer's drafted pending status change on a Thread and publishes invalidations
- * after commit if one was set (ST2).
+ * Clears a Reviewer's drafted pending status change on a Thread if one was set (ST2).
  */
-function clearThreadPendingStatus(
-	store: Store,
-	bus: EventBus,
-	threadId: number,
-): ThreadDto {
-	const { updated, changed } = store.transaction((tx) => {
+function clearThreadPendingStatus(store: Store, threadId: number): ThreadDto {
+	return store.transaction((tx) => {
 		const review = tx.getActiveReview();
 		const thread = tx.getThread(threadId);
 		if (review === null || thread === null || thread.reviewId !== review.id) {
@@ -1115,34 +1055,23 @@ function clearThreadPendingStatus(
 			);
 		}
 		const comments = tx.listCommentsByThread(threadId);
-		const hadPending = thread.pendingStatus !== null;
-		if (hadPending) {
+		if (thread.pendingStatus !== null) {
 			tx.setPendingStatus(threadId, null);
 		}
-		return {
-			updated: toThreadDto({ ...thread, pendingStatus: null }, comments),
-			changed: hadPending,
-		};
+		return toThreadDto({ ...thread, pendingStatus: null }, comments);
 	});
-
-	if (changed) {
-		bus.publish({ type: "thread-changed", id: threadId });
-		bus.publish({ type: "drafts-changed" });
-	}
-	return updated;
 }
 
 /**
  * Atomically marks the active Review as completed (or rejects with `open-threads` when Open
- * Threads remain and `confirm` is `false`), then publishes invalidations after commit (R3–R5).
+ * Threads remain and `confirm` is `false`) (R3–R5).
  */
 function completeActiveReview(
 	store: Store,
-	bus: EventBus,
 	now: () => number,
 	confirm: boolean,
 ): CompleteReviewResponse {
-	const result = store.transaction((tx) => {
+	return store.transaction((tx) => {
 		const review = tx.getActiveReview();
 		if (review === null) {
 			throw new ServiceError("invalid-state", "No active Review to complete.");
@@ -1163,10 +1092,6 @@ function completeActiveReview(
 		tx.completeReview(review.id, completedAt);
 		return { reviewId: review.id, completedAt };
 	});
-
-	bus.publish({ type: "review-changed" });
-	bus.publish({ type: "drafts-changed" });
-	return result;
 }
 
 /**
@@ -1214,34 +1139,6 @@ function isEmptySubmissionPlan(plan: SubmissionPlan): boolean {
 		plan.appliedStatusChanges.length === 0 &&
 		plan.skippedStatusChanges.length === 0
 	);
-}
-
-/**
- * Returns the sorted unique Thread ids touched by a committed `SubmissionPlan`.
- */
-function collectAffectedThreadIds(
-	plan: SubmissionPlan,
-	commentsByThread: ReadonlyMap<number, readonly CommentRecord[]>,
-): number[] {
-	const commentIdSet = new Set(plan.commentIdsToSubmit);
-	const threadIds = new Set<number>();
-
-	for (const [threadId, comments] of commentsByThread) {
-		if (comments.some((comment) => commentIdSet.has(comment.id))) {
-			threadIds.add(threadId);
-		}
-	}
-	for (const change of plan.appliedStatusChanges) {
-		threadIds.add(change.threadId);
-	}
-	for (const skipped of plan.skippedStatusChanges) {
-		threadIds.add(skipped.threadId);
-	}
-	for (const reopened of plan.reopenedByComment) {
-		threadIds.add(reopened.threadId);
-	}
-
-	return [...threadIds].sort((a, b) => a - b);
 }
 
 /**
@@ -1319,18 +1216,17 @@ async function getAuthorThread(
 }
 
 /**
- * Immediately inserts a submitted Author Comment on a visible Thread and publishes after commit.
+ * Immediately inserts a submitted Author Comment on a visible Thread.
  */
 function addAuthorComment(
 	store: Store,
-	bus: EventBus,
 	now: () => number,
 	newId: () => string,
 	threadId: number,
 	body: string,
 	label: string,
 ): CommentDto {
-	const comment = store.transaction((tx) => {
+	return store.transaction((tx) => {
 		requireVisibleAuthorThread(tx, threadId);
 		return tx.createComment({
 			id: newId(),
@@ -1343,19 +1239,15 @@ function addAuthorComment(
 			createdAt: now(),
 		});
 	});
-
-	bus.publish({ type: "thread-changed", id: threadId });
-	return comment;
 }
 
 /**
  * Immediately resolves or reopens a visible Thread (with optional closing/reopening Comment),
- * publishes `thread-changed` after commit, and returns `{ thread, changed }`.
+ * and returns `{ thread, changed }`.
  */
 async function applyAuthorStatusChange(
 	store: Store,
 	vcs: Vcs,
-	bus: EventBus,
 	runSyncExclusive: <T>(fn: () => Promise<T>) => Promise<T>,
 	now: () => number,
 	newId: () => string,
@@ -1416,10 +1308,6 @@ async function applyAuthorStatusChange(
 
 		return { review, updatedThread, updatedComments, changed };
 	});
-
-	if (committed.changed || body !== undefined) {
-		bus.publish({ type: "thread-changed", id: threadId });
-	}
 
 	let snapshot: string | null = null;
 	let threadForResponse = committed.updatedThread;

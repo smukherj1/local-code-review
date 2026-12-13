@@ -7,10 +7,7 @@ import {
 	createGitVcs,
 	resolveWorkspace,
 } from "../../src/server/io/vcs/index.js";
-import {
-	createEventBus,
-	createReviewService,
-} from "../../src/server/services/index.js";
+import { createReviewService } from "../../src/server/services/index.js";
 import { openStore, type Store } from "../../src/server/storage/index.js";
 import {
 	type DiffFileResponse,
@@ -158,8 +155,7 @@ describe("M14 reviewability limits [integration]", () => {
 			const vcs = await createGitVcs(workspace, dataDir);
 			const store = await openStore(dataDir);
 			stores.push(store);
-			const bus = createEventBus();
-			const service = createReviewService({ store, vcs, bus });
+			const service = createReviewService({ store, vcs });
 			const app = createApp({
 				token: TEST_TOKEN,
 				port: TEST_PORT,
@@ -171,7 +167,6 @@ describe("M14 reviewability limits [integration]", () => {
 					}),
 					shutdown: async () => undefined,
 					review: service,
-					bus,
 				},
 				ui: { kind: "dir", dir: dataDir },
 				log: () => undefined,
@@ -354,8 +349,7 @@ describe("M14 reviewability limits [integration]", () => {
 			const vcs = await createGitVcs(workspace, dataDir);
 			const store = await openStore(dataDir);
 			stores.push(store);
-			const bus = createEventBus();
-			const service = createReviewService({ store, vcs, bus });
+			const service = createReviewService({ store, vcs });
 			const app = createApp({
 				token: TEST_TOKEN,
 				port: TEST_PORT,
@@ -367,7 +361,6 @@ describe("M14 reviewability limits [integration]", () => {
 					}),
 					shutdown: async () => undefined,
 					review: service,
-					bus,
 				},
 				ui: { kind: "dir", dir: dataDir },
 				log: () => undefined,

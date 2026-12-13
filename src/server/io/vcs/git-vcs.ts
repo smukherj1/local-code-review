@@ -120,7 +120,6 @@ export async function createGitVcs(
 		readFile: (treeish, filePath, options) =>
 			readBlobFromTree(workspace, gitEnv, treeish, filePath, options),
 		listFiles: (snapshot) => listTreeFiles(workspace, gitEnv, snapshot),
-		ignoredDirs: () => listIgnoredDirs(workspace, gitEnv),
 	};
 }
 
@@ -957,51 +956,6 @@ async function listTreeFiles(
 	return withoutTrailingNull.length === 0
 		? []
 		: withoutTrailingNull.split("\0");
-}
-
-/**
- * Lists workspace-relative git-ignored directories without descending into them (DESIGN §5.5).
- * Reads the real index path with `GIT_OPTIONAL_LOCKS=0` so it never races with `sync()`'s
- * scratch index and never mutates the repository (C1).
- */
-async function listIgnoredDirs(
-	workspace: Workspace,
-	gitEnv: NodeJS.ProcessEnv,
-): Promise<string[]> {
-	const result = await runGit(
-		[
-			"ls-files",
-			"--others",
-			"--ignored",
-			"--exclude-standard",
-			"--directory",
-			"-z",
-		],
-		{
-			cwd: workspace.path,
-			env: { ...gitEnv, GIT_INDEX_FILE: workspace.indexPath },
-		},
-	);
-	if (result.exitCode !== 0) {
-		const stderr = result.stderr.toString("utf8").trim();
-		throw new VcsError(
-			"git-failed",
-			`git ls-files --ignored failed in "${workspace.path}" (exit ${result.exitCode})${stderr ? `: ${stderr}` : ""}.`,
-		);
-	}
-
-	if (result.stdout.length === 0) {
-		return [];
-	}
-
-	const decoded = result.stdout.toString("utf8");
-	const dirs: string[] = [];
-	for (const entry of decoded.split("\0")) {
-		if (entry.endsWith("/")) {
-			dirs.push(entry.slice(0, -1));
-		}
-	}
-	return dirs;
 }
 
 /**

@@ -23,7 +23,7 @@ This plan breaks the clean-slate rebuild in [simplifications.md](./simplificatio
 ## Milestone Checklist
 
 - [x] **M1** — Phase 0: UI clean-slate teardown, `markdown/` relocation, blank `App`, UI boundaries
-- [ ] **M2** — Phase 0: Backend teardown — remove SSE, `EventBus`, watcher, `chokidar`, `vcs.ignoredDirs()`
+- [x] **M2** — Phase 0: Backend teardown — remove SSE, `EventBus`, watcher, `chokidar`, `vcs.ignoredDirs()`
 - [ ] **M3** — Phase 1: Fail-fast missing-Base & per-file line counts (`oldLineCount` / `newLineCount`)
 - [ ] **M4** — Phase 1: Unified `GET /api/v1/ui/snapshot` & snapshot metadata persistence (SQLite v2)
 - [ ] **M5** — Phase 1: Uniform Reviewer mutations, atomic `pendingStatus`, server-side code slicing on `POST /ui/threads`

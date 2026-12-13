@@ -14,7 +14,6 @@ import {
 	type CreateThreadRequest,
 	type ReviewerStateResponse,
 	type ThreadDto,
-	type UiEvent,
 } from "../../src/shared/index.js";
 import { TEST_CLI_PATH } from "../helpers/build-cli.js";
 import {
@@ -144,98 +143,6 @@ function makeLineThreadInput(
 		contextBefore: ["export function compute(x: number): number {"],
 		contextAfter: ["  return value;"],
 		body,
-	};
-}
-
-/**
- * Opens an SSE connection to `GET /api/v1/ui/events` and collects events as they arrive.
- */
-async function openUiEvents(fixture: {
-	readonly origin: string;
-	readonly cookie: string;
-}): Promise<{
-	readonly events: UiEvent[];
-	readonly waitForEvent: (
-		predicate: (event: UiEvent) => boolean,
-		timeoutMs?: number,
-	) => Promise<UiEvent>;
-	readonly close: () => void;
-}> {
-	const controller = new AbortController();
-	const response = await fetch(`${fixture.origin}${API_PREFIX}/ui/events`, {
-		headers: { cookie: fixture.cookie },
-		signal: controller.signal,
-	});
-	expect(response.status).toBe(200);
-	const body = response.body;
-	if (body === null) {
-		throw new Error("Expected SSE response body");
-	}
-	const reader = body.getReader();
-	const decoder = new TextDecoder();
-	const events: UiEvent[] = [];
-	const waiters: Array<{
-		readonly predicate: (event: UiEvent) => boolean;
-		readonly resolve: (event: UiEvent) => void;
-	}> = [];
-	let buffer = "";
-
-	const pump = async (): Promise<void> => {
-		try {
-			while (true) {
-				const { done, value } = await reader.read();
-				if (done) {
-					break;
-				}
-				buffer += decoder.decode(value, { stream: true });
-				const blocks = buffer.split("\n\n");
-				buffer = blocks.pop() ?? "";
-				for (const block of blocks) {
-					for (const line of block.split("\n")) {
-						if (!line.startsWith("data:")) {
-							continue;
-						}
-						const event = JSON.parse(line.slice(5).trim()) as UiEvent;
-						events.push(event);
-						for (let i = waiters.length - 1; i >= 0; i--) {
-							const waiter = waiters[i];
-							if (waiter?.predicate(event)) {
-								waiters.splice(i, 1);
-								waiter.resolve(event);
-							}
-						}
-					}
-				}
-			}
-		} catch {
-			// Stream closed on abort.
-		}
-	};
-	void pump();
-
-	return {
-		events,
-		waitForEvent: (predicate, timeoutMs = 5_000) => {
-			const existing = events.find(predicate);
-			if (existing !== undefined) {
-				return Promise.resolve(existing);
-			}
-			return new Promise<UiEvent>((resolve, reject) => {
-				const timer = setTimeout(() => {
-					reject(new Error(`Timed out waiting for SSE event (${timeoutMs}ms)`));
-				}, timeoutMs);
-				waiters.push({
-					predicate,
-					resolve: (event) => {
-						clearTimeout(timer);
-						resolve(event);
-					},
-				});
-			});
-		},
-		close: () => {
-			controller.abort();
-		},
 	};
 }
 
@@ -372,10 +279,10 @@ describe("Author API and lcr agent CLI [integration]", () => {
 		});
 	});
 
-	it("reads comment body from stdin, flips waiting-on to reviewer, and streams thread-changed over SSE", async () => {
-		// Setup: submit one Thread and connect an SSE client to `GET ui/events`.
+	it("reads comment body from stdin and flips waiting-on to reviewer", async () => {
+		// Setup: submit one Thread.
 		// Expect: `lcr agent comment <id> -` reads stdin, updates waitingOn to `"reviewer"`,
-		// drops the Thread from `pending`, and delivers `thread-changed` to the SSE client.
+		// and drops the Thread from `pending`.
 		const fixture = await startServerFixture();
 
 		await assertRepoUntouched(fixture.repo, async () => {
@@ -387,9 +294,6 @@ describe("Author API and lcr agent CLI [integration]", () => {
 			);
 			await uiRequest(fixture, "POST", "/ui/submit");
 
-			const sse = await openUiEvents(fixture);
-			cleanups.push(async () => sse.close());
-
 			const commentRun = await runCliProcess(
 				cliPath,
 				["agent", "comment", String(thread.id), "-"],
@@ -400,11 +304,6 @@ describe("Author API and lcr agent CLI [integration]", () => {
 				},
 			);
 			expect(commentRun.exitCode).toBe(0);
-
-			const event = await sse.waitForEvent(
-				(e) => e.type === "thread-changed" && e.id === thread.id,
-			);
-			expect(event).toEqual({ type: "thread-changed", id: thread.id });
 
 			const showRun = await runCliProcess(
 				cliPath,

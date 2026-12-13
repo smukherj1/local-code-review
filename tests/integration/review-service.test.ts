@@ -7,7 +7,6 @@ import {
 	resolveWorkspace,
 } from "../../src/server/io/vcs/index.js";
 import {
-	createEventBus,
 	createReviewService,
 	ServiceError,
 } from "../../src/server/services/index.js";
@@ -16,7 +15,6 @@ import {
 	type Store,
 	StoreError,
 } from "../../src/server/storage/index.js";
-import type { UiEvent } from "../../src/shared/index.js";
 import {
 	assertRepoUntouched,
 	makeRepo,
@@ -35,7 +33,7 @@ afterEach(async () => {
 });
 
 /**
- * Sets up a real git repo, real SQLite Store, real Git Vcs, EventBus, and ReviewService.
+ * Sets up a real git repo, real SQLite Store, real Git Vcs, and ReviewService.
  */
 async function setupServiceFixture(options?: {
 	readonly extraCommit?: boolean;
@@ -71,12 +69,8 @@ async function setupServiceFixture(options?: {
 	});
 
 	const vcs = await createGitVcs(workspace, dataDir);
-	const bus = createEventBus();
-	const events: UiEvent[] = [];
-	bus.subscribe((event) => events.push(event));
-
-	const service = createReviewService({ store, vcs, bus });
-	return { repo, dataDir, store, vcs, bus, events, service };
+	const service = createReviewService({ store, vcs });
+	return { repo, dataDir, store, vcs, service };
 }
 
 /**
@@ -208,7 +202,7 @@ describe("ReviewService [integration]", () => {
 	it("rejects creating the first Thread with a nonexistent base SHA and starts no Review", async () => {
 		// Setup: real git repo with no active Review; attempt to create a Line Thread with a bogus SHA.
 		// Expect: rejects with `ServiceError("base-missing")` and leaves no active Review in the Store.
-		const { repo, service, events } = await setupServiceFixture();
+		const { repo, service } = await setupServiceFixture();
 		const bogusBase = "0".repeat(40);
 
 		await assertRepoUntouched(repo, async () => {
@@ -231,18 +225,14 @@ describe("ReviewService [integration]", () => {
 			);
 
 			expect(service.reviewer.getState().review).toBeNull();
-			expect(events).toEqual([]);
 		});
 	});
 
-	it("publishes nothing on the EventBus when the Store transaction commit throws", async () => {
+	it("leaves no active Review in Store when the transaction commit throws", async () => {
 		// Setup: wrap a real Store so `transaction()` runs the callback and then throws a commit failure.
-		// Expect: `createThread` rejects with the commit error and zero events are published (C7).
+		// Expect: `createThread` rejects with the commit error and leaves no active Review in the Store.
 		const { repo, store, vcs } = await setupServiceFixture();
 		const head = await revParse(repo, "HEAD");
-		const bus = createEventBus();
-		const published: UiEvent[] = [];
-		bus.subscribe((event) => published.push(event));
 
 		const failingStore: Store = {
 			...store,
@@ -255,7 +245,7 @@ describe("ReviewService [integration]", () => {
 			},
 		};
 
-		const service = createReviewService({ store: failingStore, vcs, bus });
+		const service = createReviewService({ store: failingStore, vcs });
 
 		await assertRepoUntouched(repo, async () => {
 			await expect(
@@ -273,7 +263,6 @@ describe("ReviewService [integration]", () => {
 				}),
 			).rejects.toThrow("Simulated commit error.");
 
-			expect(published).toEqual([]);
 			expect(store.getActiveReview()).toBeNull();
 		});
 	});

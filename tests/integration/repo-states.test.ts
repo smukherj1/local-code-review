@@ -8,10 +8,7 @@ import {
 	resolveWorkspace,
 	workspaceDataDir,
 } from "../../src/server/io/vcs/index.js";
-import {
-	createEventBus,
-	createReviewService,
-} from "../../src/server/services/index.js";
+import { createReviewService } from "../../src/server/services/index.js";
 import { openStore, type Store } from "../../src/server/storage/index.js";
 import type { DiffResponse } from "../../src/shared/index.js";
 import {
@@ -275,8 +272,7 @@ describe("M13 repository states [integration]", () => {
 		const vcs = await createGitVcs(workspace, dataDir);
 		const store = await openStore(dataDir);
 		stores.push(store);
-		const bus = createEventBus();
-		const service = createReviewService({ store, vcs, bus });
+		const service = createReviewService({ store, vcs });
 		const app = createApp({
 			token: TEST_TOKEN,
 			port: TEST_PORT,
@@ -288,7 +284,6 @@ describe("M13 repository states [integration]", () => {
 				}),
 				shutdown: async () => undefined,
 				review: service,
-				bus,
 			},
 			ui: { kind: "dir", dir: uiDir },
 			log: () => undefined,
@@ -400,8 +395,6 @@ describe("M13 repository states [integration]", () => {
 			const submitBody = (await submitRes.json()) as { submitted: number };
 			expect(submitBody.submitted).toBe(1);
 		});
-
-		bus.close();
 	});
 
 	it("lists a submodule pointer change as status 'submodule' with Subproject summary without descending into it", async () => {

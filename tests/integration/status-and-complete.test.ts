@@ -11,10 +11,7 @@ import {
 	resolveWorkspace,
 	workspaceDataDir,
 } from "../../src/server/io/vcs/index.js";
-import {
-	createEventBus,
-	createReviewService,
-} from "../../src/server/services/index.js";
+import { createReviewService } from "../../src/server/services/index.js";
 import { openStore } from "../../src/server/storage/index.js";
 import {
 	API_PREFIX,
@@ -78,8 +75,7 @@ async function setupAppFixture() {
 	});
 
 	const vcs = await createGitVcs(workspace, dataDir);
-	const bus = createEventBus();
-	const review = createReviewService({ store, vcs, bus });
+	const review = createReviewService({ store, vcs });
 	const app = createApp({
 		token: TOKEN,
 		port: PORT,
@@ -89,7 +85,6 @@ async function setupAppFixture() {
 			health: () => ({ workspace: workspace.path, version: "0.0.1", pid: 1 }),
 			shutdown: async () => undefined,
 			review,
-			bus,
 		},
 	});
 

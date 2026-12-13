@@ -7,10 +7,7 @@ import {
 	createGitVcs,
 	resolveWorkspace,
 } from "../../src/server/io/vcs/index.js";
-import {
-	createEventBus,
-	createReviewService,
-} from "../../src/server/services/index.js";
+import { createReviewService } from "../../src/server/services/index.js";
 import { openStore, type Store } from "../../src/server/storage/index.js";
 import {
 	type DiffResponse,
@@ -116,8 +113,7 @@ describe("M15 full-file view, tree, and file-access safety [integration]", () =>
 			const store = await openStore(dataDir);
 			stores.push(store);
 			const vcs = await createGitVcs(workspace, dataDir);
-			const bus = createEventBus();
-			const review = createReviewService({ store, vcs, bus });
+			const review = createReviewService({ store, vcs });
 			const app = createApp({
 				token: TEST_TOKEN,
 				port: TEST_PORT,
@@ -129,7 +125,6 @@ describe("M15 full-file view, tree, and file-access safety [integration]", () =>
 					}),
 					shutdown: async () => undefined,
 					review,
-					bus,
 				},
 				ui: { kind: "dir", dir: path.join(dataDir, "no-ui") },
 				log: () => undefined,
@@ -229,8 +224,7 @@ describe("M15 full-file view, tree, and file-access safety [integration]", () =>
 			const store = await openStore(dataDir);
 			stores.push(store);
 			const vcs = await createGitVcs(workspace, dataDir);
-			const bus = createEventBus();
-			const service = createReviewService({ store, vcs, bus });
+			const service = createReviewService({ store, vcs });
 
 			const initialDiff = await service.reviewer.getDiff();
 			expect(initialDiff.diff.kind).toBe("ok");

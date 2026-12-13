@@ -9,16 +9,12 @@ import {
 	resolveWorkspace,
 } from "../../src/server/io/vcs/index.js";
 import { startServer } from "../../src/server/main.js";
-import {
-	createEventBus,
-	createReviewService,
-} from "../../src/server/services/index.js";
+import { createReviewService } from "../../src/server/services/index.js";
 import { openStore } from "../../src/server/storage/index.js";
 import {
 	ReviewerStateResponseSchema,
 	SubmitResponseSchema,
 	ThreadDtoSchema,
-	type UiEvent,
 } from "../../src/shared/index.js";
 import { assertRepoUntouched, makeRepo } from "../helpers/git-repo.js";
 
@@ -66,8 +62,7 @@ async function setupAppFixture() {
 	});
 
 	const vcs = await createGitVcs(workspace, dataDir);
-	const bus = createEventBus();
-	const review = createReviewService({ store, vcs, bus });
+	const review = createReviewService({ store, vcs });
 	const app = createApp({
 		token: TOKEN,
 		port: PORT,
@@ -77,11 +72,10 @@ async function setupAppFixture() {
 			health: () => ({ workspace: workspace.path, version: "0.0.1", pid: 1 }),
 			shutdown: async () => undefined,
 			review,
-			bus,
 		},
 	});
 
-	return { repo, app, review, bus };
+	return { repo, app, review };
 }
 
 /**
@@ -127,57 +121,6 @@ async function handshake(url: string): Promise<{
 	const cookie = setCookie.split(";")[0] ?? "";
 	expect(cookie).toMatch(/^lcr_\d+=/);
 	return { origin: parsed.origin, cookie };
-}
-
-/**
- * Reads SSE frames from a streaming `Response` until `predicate` is satisfied or `timeoutMs` elapses.
- */
-async function readSseEvents(
-	response: Response,
-	predicate: (events: readonly UiEvent[]) => boolean,
-	timeoutMs = 5_000,
-): Promise<UiEvent[]> {
-	const reader = response.body?.getReader();
-	if (reader === undefined) {
-		throw new Error("SSE response had no body reader.");
-	}
-	const decoder = new TextDecoder();
-	const events: UiEvent[] = [];
-	let buffer = "";
-
-	const deadline = Date.now() + timeoutMs;
-	while (!predicate(events)) {
-		const remaining = deadline - Date.now();
-		if (remaining <= 0) {
-			throw new Error(
-				`Timed out waiting for SSE events; received so far: ${JSON.stringify(events)}`,
-			);
-		}
-		const chunk = await Promise.race([
-			reader.read(),
-			new Promise<never>((_, reject) =>
-				setTimeout(() => reject(new Error("SSE read timed out.")), remaining),
-			),
-		]);
-		if (chunk.done) {
-			break;
-		}
-		buffer += decoder.decode(chunk.value, { stream: true });
-		const frames = buffer.split("\n\n");
-		buffer = frames.pop() ?? "";
-		for (const frame of frames) {
-			const dataLine = frame
-				.split("\n")
-				.find((line) => line.startsWith("data:"));
-			if (dataLine === undefined) {
-				continue;
-			}
-			events.push(JSON.parse(dataLine.slice("data:".length).trim()) as UiEvent);
-		}
-	}
-
-	await reader.cancel();
-	return events;
 }
 
 describe("Reviewer HTTP API [integration]", () => {
@@ -367,82 +310,7 @@ describe("Reviewer HTTP API [integration]", () => {
 	});
 });
 
-describe("Reviewer SSE and restart durability [integration]", () => {
-	it("streams thread-changed and drafts-changed over a real socket after commit", async () => {
-		// Setup: start a real server over TCP, perform the browser cookie handshake, and subscribe
-		// to `GET /api/v1/ui/events`. Then create a Draft Thread via HTTP POST.
-		// Expect: SSE stream delivers `review-changed`, `thread-changed`, and `drafts-changed`,
-		// and `GET /api/v1/ui/state` immediately reflects the committed Draft.
-		const repo = await makeRepo({
-			commits: [{ message: "init", files: { "a.txt": "hello\n" } }],
-			files: { "a.txt": "hello world\n" },
-		});
-		cleanups.push(() => repo.cleanup());
-
-		const xdgDataHome = await mkdtemp(path.join(tmpdir(), "lcr-sse-xdg-"));
-		cleanups.push(() => rm(xdgDataHome, { recursive: true, force: true }));
-
-		const started = await startServer({
-			cwd: repo.dir,
-			openBrowser: false,
-			log: { write: () => undefined },
-			env: { ...process.env, XDG_DATA_HOME: xdgDataHome },
-		});
-		if (started.alreadyRunning) {
-			throw new Error("Expected a freshly started server.");
-		}
-		cleanups.push(async () => {
-			await started.stop();
-			await started.closed;
-		});
-
-		const { origin, cookie } = await handshake(started.url);
-
-		const sseController = new AbortController();
-		cleanups.push(async () => sseController.abort());
-		const sseResponse = await fetch(`${origin}/api/v1/ui/events`, {
-			headers: { cookie },
-			signal: sseController.signal,
-		});
-		expect(sseResponse.status).toBe(200);
-		expect(sseResponse.headers.get("content-type")).toContain(
-			"text/event-stream",
-		);
-
-		const eventsPromise = readSseEvents(
-			sseResponse,
-			(received) =>
-				received.some((e) => e.type === "thread-changed") &&
-				received.some((e) => e.type === "drafts-changed"),
-		);
-
-		const createRes = await fetch(`${origin}/api/v1/ui/threads`, {
-			method: "POST",
-			headers: {
-				cookie,
-				origin,
-				"content-type": "application/json",
-			},
-			body: JSON.stringify({ kind: "workspace", body: "Live draft" }),
-		});
-		expect(createRes.status).toBe(201);
-		const created = ThreadDtoSchema.parse(await createRes.json());
-
-		const events = await eventsPromise;
-		expect(events).toContainEqual({ type: "review-changed" });
-		expect(events).toContainEqual({ type: "thread-changed", id: created.id });
-		expect(events).toContainEqual({ type: "drafts-changed" });
-
-		// Verify the Draft is already committed and visible when querying state after the event.
-		const stateRes = await fetch(`${origin}/api/v1/ui/state`, {
-			headers: { cookie },
-		});
-		expect(stateRes.status).toBe(200);
-		const state = ReviewerStateResponseSchema.parse(await stateRes.json());
-		expect(state.threads).toHaveLength(1);
-		expect(state.threads[0]?.comments[0]?.body).toBe("Live draft");
-	});
-
+describe("Reviewer restart durability [integration]", () => {
 	it("preserves Drafts across server stop and restart (S2)", async () => {
 		// Setup: start server 1, create two Draft Comments, stop server 1, then start server 2
 		// against the same repo and XDG_DATA_HOME.

@@ -6,37 +6,6 @@ import type {
 	Hunk,
 } from "./diff.js";
 
-/**
- * Invalidation event published on the server EventBus and streamed over `GET ui/events` (DESIGN §5.2).
- * - `"disk-changed"`: Watcher detected a filesystem or git metadata change.
- * - `"review-changed"`: Active Review started, was discarded, or completed.
- * - `"thread-changed"`: A specific Thread (identified by `id`) was created, updated, or deleted.
- * - `"drafts-changed"`: Reviewer Draft state changed (created, edited, deleted, or submitted).
- */
-export const UiEventSchema = z.discriminatedUnion("type", [
-	z.object({
-		/** Event kind indicating a disk or git metadata change. */
-		type: z.literal("disk-changed"),
-	}),
-	z.object({
-		/** Event kind indicating Review lifecycle state changed. */
-		type: z.literal("review-changed"),
-	}),
-	z.object({
-		/** Event kind indicating a specific Thread changed. */
-		type: z.literal("thread-changed"),
-		/** Numeric sequence identifier of the changed Thread. */
-		id: z.number().int().min(1),
-	}),
-	z.object({
-		/** Event kind indicating the Reviewer's unsubmitted Drafts changed. */
-		type: z.literal("drafts-changed"),
-	}),
-]);
-
-/** Live UI invalidation event; see `UiEventSchema`. */
-export type UiEvent = z.infer<typeof UiEventSchema>;
-
 /** Participant role schema (`"reviewer"` or `"author"`). */
 export const RoleSchema = z.enum(["reviewer", "author"]);
 

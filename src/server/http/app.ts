@@ -1,10 +1,6 @@
 import { type Context, Hono, type MiddlewareHandler } from "hono";
 import { API_PREFIX, type HealthResponse } from "../../shared/index.js";
-import {
-	type EventBus,
-	type ReviewService,
-	ServiceError,
-} from "../services/index.js";
+import { type ReviewService, ServiceError } from "../services/index.js";
 import { registerAgentRoutes } from "./agent-routes.js";
 import {
 	bearerAuth,
@@ -35,10 +31,8 @@ export type AppServices = {
 	 * @throws {Error} If recording the stop fails.
 	 */
 	shutdown(): Promise<void>;
-	/** Optional ReviewService backing `ui/*` routes (omitted only in security-only tests). */
+	/** Optional ReviewService backing `ui/*` and `agent/*` routes (omitted only in security-only tests). */
 	readonly review?: ReviewService;
-	/** Optional EventBus streamed on `GET ui/events`. */
-	readonly bus?: EventBus;
 };
 
 /**
@@ -98,9 +92,7 @@ export function createApp(options: AppOptions): Hono {
 
 	if (services.review !== undefined) {
 		registerAgentRoutes(app, services.review);
-		if (services.bus !== undefined) {
-			registerUiRoutes(app, services.review, services.bus);
-		}
+		registerUiRoutes(app, services.review);
 	}
 
 	app.get("/", async (c, next) => {
