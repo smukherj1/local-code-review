@@ -10,7 +10,7 @@
 1. **Manual Reload only (no SSE, no live updates, no file watcher):** Nothing changes in the browser in the background. When the Author finishes editing files and posting replies via `lcr agent *`, the Reviewer clicks **Reload** (or presses `Shift+R`) to pull in both the new code diff and the new Comments/resolutions together. This removes `GET /ui/events` (SSE), `EventBus`, the `chokidar` filesystem watcher, and the "Files changed on disk" banner.
 2. **Turn-based workflow & snapshot-scoped Agent reads (no concurrent review/edits, no live Agent relocation):** We design for a strict turn-based loop (**Agent finishes coding → Reviewer reloads, reviews & clicks Submit → Agent reads feedback, edits code & replies → Reviewer clicks Reload**), not concurrent editing while reviewing. Line Thread positions relocate *only* when the UI loads a repository snapshot (`GET /ui/snapshot`). Both the UI and `lcr agent *` read those snapshot positions as-is—giving the Agent the Review's **pinned Base commit SHA**, the **UI snapshot timestamp**, and the **code excerpt** (commented lines + surrounding context) captured from that snapshot, with no client-side line math and no live-disk relocation during Agent CLI calls—and Agent replies appear on the next **Reload**.
 3. **Single-target center stage, defaulting to `Workspace`:** Workspace Threads and file diffs never stack vertically. The left sidebar places a **Workspace** entry above the file lists, and the center stage renders *either* the Workspace Thread view (`WorkspaceOverview`) *or* a single file's diff using 100% of the viewport height—always defaulting to **Workspace** on initial load and after **Complete Review** rather than auto-opening the first changed file.
-4. **Self-contained components with explicit, packaged inputs:** Each major UI component owns its own local UI state, on-demand server reads, mutations, and error messages. Rather than putting everything in a global React Context or threading dozens of primitive props, `WorkspaceShell` passes narrow, packaged typed objects as props to its direct children and exposes only one minimal shared context (`ReviewMutationContext`) for deep conversation leaves (`ThreadCard` and `NewThreadComposer`).
+4. **Self-contained components with explicit, packaged inputs:** Each major UI component owns its own local UI state, on-demand server reads, mutations, and error messages. Rather than putting everything in a global React Context or threading dozens of primitive props, `App` passes narrow, packaged typed objects as props to its direct children and exposes only one minimal shared context (`ReviewMutationContext`) for deep conversation leaves (`ThreadCard` and `NewThreadComposer`).
 5. **On-demand file and Quick Open reads:** Heavy or optional reads—the repository file list for Quick Open (`GET /ui/tree`), collapsed large/generated diffs (`GET /ui/diff/file`), and full file text for unchanged files or expanded context (`GET /ui/file`)—are fetched only when the Reviewer asks for them, always scoped to the currently viewed snapshot so they match the diff on screen.
 6. **Simpler Line Thread creation:** When opening a Line Thread (`POST /ui/threads`), the browser sends just the file path, diff side (`base` or `work`), line range, and current snapshot ID. The server reads the anchored code lines and surrounding context from Git itself, instead of the browser slicing code lines out of the diff view.
 7. **Blocking recovery on pruned Base commit (no degraded review mode):** If an active Review's pinned Base commit was deleted from Git (e.g. `git gc --prune=now` after rewriting history), the UI does not mount a half-broken workspace or fallback Thread lists. Instead, it displays a blocking error screen with a single **End Review and reload from HEAD** action (`POST /ui/review/complete`).
@@ -28,14 +28,14 @@ Because the human Reviewer already sees in their terminal or editor when a codin
 
 ### Four-Step Component Layers
 
-1. **Step 1 — Root Screen Frame & Session Coordinator (`WorkspaceShell`):** Owns the top-level blocking screens, 3-column layout, global keyboard shortcuts, modal/drawer open state, manual **Reload** lifecycle, Review/Thread state, navigation, and per-snapshot repository file-tree cache (backed internally by `useReviewSession` and `useSnapshotTree`). Passes narrow packaged props to its direct children and provides one minimal shared context (`ReviewMutationContext`) for deep conversation leaves.
+1. **Step 1 — Root Screen Frame & Session Coordinator (`App`):** Owns the top-level blocking screens, 3-column layout, global keyboard shortcuts, modal/drawer open state, manual **Reload** lifecycle, Review/Thread state, navigation, and per-snapshot repository file-tree cache (backed internally by `useReviewSession` and `useSnapshotTree`). Passes narrow packaged props to its direct children and provides one minimal shared context (`ReviewMutationContext`) for deep conversation leaves.
 2. **Step 2 — Top Chrome (`ReviewHeader`):** Top toolbar and repository warning banners—shows Workspace identity and Review status, triggers Quick Open, Threads drawer, shortcut help, manual **Reload**, **Submit**, and **Complete Review** (with its confirmation dialog).
 3. **Step 3 — Navigation & Triage Panels (`WorkspaceSidebar`, `FileFinderModal`, `ThreadDirectory`):** `WorkspaceSidebar` stays strictly focused on **Workspace**, **Changed files**, and **Commented** unchanged files; `FileFinderModal` (`Ctrl/Cmd+P`) provides keyboard fuzzy search across all repository files for opening any unchanged file; `ThreadDirectory` is a collapsible right-hand drawer for filtering, sorting, and jumping to any Thread.
 4. **Step 4 — Center Stage & Conversation Cards (`WorkspaceOverview`, `FileReviewPane`, `ThreadCard`, `NewThreadComposer`):** Shows either `WorkspaceOverview` (Workspace Threads) or `FileReviewPane` (single-file diff or full-file code viewer). Both render conversations with `ThreadCard` and start new Threads with `NewThreadComposer`, which are the only components that read `ReviewMutationContext`.
 
 ```mermaid
 flowchart TD
-    Shell["WorkspaceShell (useReviewSession, Layout, Shortcuts & Context Owner)"]
+    App["App (useReviewSession, Layout, Shortcuts & Context Owner)"]
 
     Header["ReviewHeader (Reload, Submit, Complete, Warnings)"]
     Sidebar["WorkspaceSidebar (Workspace Item + File Lists)"]
@@ -48,27 +48,27 @@ flowchart TD
     Card["ThreadCard (Thread Conversation & Actions)"]
     Composer["NewThreadComposer (New Workspace or Line Thread)"]
 
-    Shell -->|"packaged props"| Header
-    Shell -->|"packaged props"| Sidebar
-    Shell -->|"tree + callbacks"| Finder
-    Shell -->|"threads + callbacks"| Directory
-    Shell -->|"workspace threads + focus"| Overview
-    Shell -->|"file target + line threads + focus"| FilePane
+    App -->|"packaged props"| Header
+    App -->|"packaged props"| Sidebar
+    App -->|"tree + callbacks"| Finder
+    App -->|"threads + callbacks"| Directory
+    App -->|"workspace threads + focus"| Overview
+    App -->|"file target + line threads + focus"| FilePane
 
     Overview --> Card
     Overview --> Composer
     FilePane --> Card
     FilePane --> Composer
 
-    Shell -. "ReviewMutationContext" .-> Card
-    Shell -. "ReviewMutationContext" .-> Composer
+    App -. "ReviewMutationContext" .-> Card
+    App -. "ReviewMutationContext" .-> Composer
 ```
 
 ### Data Flow & Server-Call Ownership
 
-- **Root owns app-wide actions via packaged props:** `WorkspaceShell` owns app-wide session actions (`reload`, `submit`, `completeReview`) and passes them as plain callback + loading/error props (`ReviewSessionActions`) to `ReviewHeader`, so keyboard shortcuts (`Shift+R`, `s`), missing-Base recovery, and top-toolbar buttons run the exact same functions and share in-flight state.
+- **Root owns app-wide actions via packaged props:** `App` owns app-wide session actions (`reload`, `submit`, `completeReview`) and passes them as plain callback + loading/error props (`ReviewSessionActions`) to `ReviewHeader`, so keyboard shortcuts (`Shift+R`, `s`), missing-Base recovery, and top-toolbar buttons run the exact same functions and share in-flight state.
 - **Navigation panels are strictly prop-driven:** `WorkspaceSidebar`, `FileFinderModal`, and `ThreadDirectory` receive data arrays and `onSelect...` / `load` callbacks via plain props and never call the server directly.
-- **Default to packaged typed props, not Context:** Anything used by only 1–2 components (`RepoWarnings`, `ReviewSessionActions`, `HeaderChromeControl`, `SnapshotTreeState`) or read only by direct children of `WorkspaceShell` (`ReviewState`, `SidebarNavigation`, `FileReviewTarget`, `ThreadFocus`) is passed explicitly as a packaged object prop—never put in shared Context. This keeps every component's data dependencies visible at its boundary and trivial to test in isolation.
+- **Default to packaged typed props, not Context:** Anything used by only 1–2 components (`RepoWarnings`, `ReviewSessionActions`, `HeaderChromeControl`, `SnapshotTreeState`) or read only by direct children of `App` (`ReviewState`, `SidebarNavigation`, `FileReviewTarget`, `ThreadFocus`) is passed explicitly as a packaged object prop—never put in shared Context. This keeps every component's data dependencies visible at its boundary and trivial to test in isolation.
 - **Cards own per-Thread edits via one minimal Context (`ReviewMutationContext`):** `ThreadCard` and `NewThreadComposer` make their own per-Thread draft/comment/status API calls directly (owning their own local saving state and inline error text) and report the uniform `{ review, threads, waitingOnReviewer }` response up through `ReviewMutationContext` (`applyReviewState`). Because both components live 2–3 levels down inside `WorkspaceOverview` and `FileReviewPane` (including inside `FileReviewPane`'s virtualized diff-row subcomponents), this single context avoids threading 6+ mutation callbacks through diff-rendering layers. Because `applyReviewState` is a stable callback and `snapshotRef` only changes on **Reload**, Reviewer mutations do not trigger context-wide re-renders.
 
 Each packaged prop type and the shared context type are introduced in [Section 3](#3-component-catalog) inside the **Props, wiring & API** section of the component that provides them, right after describing that component's user-visible behavior.
@@ -77,7 +77,7 @@ Each packaged prop type and the shared context type are introduced in [Section 3
 
 `src/ui/` is organized into role-based feature folders with one-way imports enforced by `dependency-cruiser` so sibling feature folders never import one another:
 
-- `shell/` — `WorkspaceShell`, `useReviewSession`, `useSnapshotTree` (the only UI folder that wires sibling feature folders together).
+- `shell/` — `App`, `useReviewSession`, `useSnapshotTree` (the only UI folder that wires sibling feature folders together).
 - `header/` — `ReviewHeader` and its Complete Review confirmation dialog.
 - `navigation/` — `WorkspaceSidebar`, `FileFinderModal`, `ThreadDirectory`.
 - `workspace/` — `WorkspaceOverview` (imports `threads/`).
@@ -93,14 +93,14 @@ Each packaged prop type and the shared context type are introduced in [Section 3
 
 | Endpoint | Used By | What It Provides / Does | When It Runs |
 |---|---|---|---|
-| `GET /ui/snapshot` | `WorkspaceShell` (`useReviewSession`) | Frozen diff (including per-file `oldLineCount` / `newLineCount`), snapshot timestamp, repo warnings, and active Review/Threads (with relocated Thread line positions) in one call | App open, **Reload** (`Shift+R`), and after **Complete Review** |
-| `POST /ui/submit` | `WorkspaceShell` (shared with `ReviewHeader` & `s` shortcut) | Sends all Reviewer Draft Comments and drafted status changes as one Submission; returns `{ review, threads, waitingOnReviewer }` | On **Submit** |
-| `POST /ui/review/complete` | `WorkspaceShell` (shared with `ReviewHeader`) | Ends the active Review (after confirming Open Threads, or immediately on missing-Base recovery) and triggers `reload()` | On **Complete Review** or **End Review and reload from HEAD** |
-| `GET /ui/tree?snapshot` | `WorkspaceShell` (for `FileFinderModal`) | List of all non-ignored file paths in the current snapshot | On demand when Quick Open (`Ctrl/Cmd+P`) is used; cached per snapshot |
+| `GET /ui/snapshot` | `App` (`useReviewSession`) | Frozen diff (including per-file `oldLineCount` / `newLineCount`), snapshot timestamp, repo warnings, and active Review/Threads (with relocated Thread line positions) in one call | App open, **Reload** (`Shift+R`), and after **Complete Review** |
+| `POST /ui/submit` | `App` (shared with `ReviewHeader` & `s` shortcut) | Sends all Reviewer Draft Comments and drafted status changes as one Submission; returns `{ review, threads, waitingOnReviewer }` | On **Submit** |
+| `POST /ui/review/complete` | `App` (shared with `ReviewHeader`) | Ends the active Review (after confirming Open Threads, or immediately on missing-Base recovery) and triggers `reload()` | On **Complete Review** or **End Review and reload from HEAD** |
+| `GET /ui/tree?snapshot` | `App` (for `FileFinderModal`) | List of all non-ignored file paths in the current snapshot | On demand when Quick Open (`Ctrl/Cmd+P`) is used; cached per snapshot |
 | `GET /ui/diff/file?snapshot&path` | `FileReviewPane` | Diff hunks and line counts for a file that was collapsed by default (large, generated, or lockfile) | On demand when **Load anyway** is clicked |
 | `GET /ui/file?snapshot&path&side` | `FileReviewPane` | Full file contents from Base or the current snapshot | On demand when viewing an unchanged file or expanding hidden diff context |
 | `POST /ui/threads` | `NewThreadComposer` | Opens a new Workspace Thread or Line Thread with an initial Draft Comment; returns `{ review, threads, waitingOnReviewer }` | When saving a new Thread |
-| Comment & Draft-status routes | `ThreadCard` (and `WorkspaceShell` `r` shortcut) | Adds (with optional atomic `pendingStatus` for **Comment & resolve / reopen**), edits, or deletes Draft Comments; sets or undoes drafted Resolve/Reopen; uniformly returns `{ review, threads, waitingOnReviewer }` | When interacting with an individual Thread |
+| Comment & Draft-status routes | `ThreadCard` (and `App` `r` shortcut) | Adds (with optional atomic `pendingStatus` for **Comment & resolve / reopen**), edits, or deletes Draft Comments; sets or undoes drafted Resolve/Reopen; uniformly returns `{ review, threads, waitingOnReviewer }` | When interacting with an individual Thread |
 
 ---
 
@@ -110,7 +110,7 @@ Each component below separates **User-visible behavior** (what the Reviewer sees
 
 ### Step 1: Root Screen Frame & Session Coordinator
 
-#### `WorkspaceShell`
+#### `App`
 Top-level screen frame, blocking-screen gate, layout shell, modal/drawer coordinator, and global keyboard shortcut handler.
 
 - **User-visible behavior:**
@@ -271,7 +271,7 @@ type SnapshotTreeState = {
 };
 
 /**
- * App-wide session actions owned by `WorkspaceShell` and shared between top-toolbar
+ * App-wide session actions owned by `App` and shared between top-toolbar
  * buttons (`ReviewHeader`), global keyboard shortcuts (`Shift+R`, `s`), and
  * missing-Base recovery so all triggers share loading and error state.
  */
@@ -371,7 +371,7 @@ Top toolbar, repository warning banners, manual Reload, batch Submission, and Co
     - `chrome: HeaderChromeControl`
   - **Passes down:** None (owns its own local confirmation dialog for **Complete Review**).
   - **Shared context:** None.
-  - **Server API:** None directly (invokes `sessionActions.reload()`, `sessionActions.submit()`, and `sessionActions.completeReview(confirm)` owned by `WorkspaceShell`).
+  - **Server API:** None directly (invokes `sessionActions.reload()`, `sessionActions.submit()`, and `sessionActions.completeReview(confirm)` owned by `App`).
 
 ---
 

@@ -118,6 +118,85 @@ module.exports = {
 			},
 		},
 		{
+			name: "ui-shell-boundaries",
+			severity: "error",
+			comment:
+				"src/ui/shell may only import UI feature folders, UI leaf utilities, or shared.",
+			from: { path: "^src/ui/shell/" },
+			to: {
+				path: "^src/",
+				pathNot:
+					"^src/(ui/(shell|header|navigation|workspace|file-review|threads|api|highlight|markdown)/|shared/)",
+			},
+		},
+		{
+			name: "ui-header-boundaries",
+			severity: "error",
+			comment:
+				"src/ui/header may only import its own folder, UI leaf utilities (api, highlight, markdown), or shared.",
+			from: { path: "^src/ui/header/" },
+			to: {
+				path: "^src/",
+				pathNot: "^src/(ui/(header|api|highlight|markdown)/|shared/)",
+			},
+		},
+		{
+			name: "ui-navigation-boundaries",
+			severity: "error",
+			comment:
+				"src/ui/navigation may only import its own folder, UI leaf utilities (api, highlight, markdown), or shared.",
+			from: { path: "^src/ui/navigation/" },
+			to: {
+				path: "^src/",
+				pathNot: "^src/(ui/(navigation|api|highlight|markdown)/|shared/)",
+			},
+		},
+		{
+			name: "ui-threads-boundaries",
+			severity: "error",
+			comment:
+				"src/ui/threads may only import its own folder, UI leaf utilities (api, highlight, markdown), or shared.",
+			from: { path: "^src/ui/threads/" },
+			to: {
+				path: "^src/",
+				pathNot: "^src/(ui/(threads|api|highlight|markdown)/|shared/)",
+			},
+		},
+		{
+			name: "ui-workspace-boundaries",
+			severity: "error",
+			comment:
+				"src/ui/workspace may only import its own folder, src/ui/threads, UI leaf utilities (api, highlight, markdown), or shared.",
+			from: { path: "^src/ui/workspace/" },
+			to: {
+				path: "^src/",
+				pathNot:
+					"^src/(ui/(workspace|threads|api|highlight|markdown)/|shared/)",
+			},
+		},
+		{
+			name: "ui-file-review-boundaries",
+			severity: "error",
+			comment:
+				"src/ui/file-review may only import its own folder, src/ui/threads, UI leaf utilities (api, highlight, markdown), or shared.",
+			from: { path: "^src/ui/file-review/" },
+			to: {
+				path: "^src/",
+				pathNot:
+					"^src/(ui/(file-review|threads|api|highlight|markdown)/|shared/)",
+			},
+		},
+		{
+			name: "ui-leaf-utilities-boundaries",
+			severity: "error",
+			comment:
+				"UI leaf utilities (api, highlight, markdown) may not import UI feature folders.",
+			from: { path: "^src/ui/(api|highlight|markdown)/" },
+			to: {
+				path: "^src/ui/(shell|header|navigation|workspace|file-review|threads)/",
+			},
+		},
+		{
 			name: "shared-boundaries",
 			severity: "error",
 			comment: "src/shared may only import shared.",

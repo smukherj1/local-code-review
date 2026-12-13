@@ -82,4 +82,82 @@ describe("import boundaries [integration]", () => {
 		expect(result.exitCode).not.toBe(0);
 		expect(result.output).toContain("cli-boundaries");
 	});
+
+	it("rejects src/ui/header importing from src/ui/navigation", async () => {
+		// Setup: temp fixture where `src/ui/header/bad.ts` imports `../navigation/index.js`.
+		// Expect: dependency-cruiser fails and names `ui-header-boundaries`.
+		const result = await runDepcruiseFixture({
+			"src/ui/navigation/index.ts": "export const navMarker = 1;\n",
+			"src/ui/header/bad.ts":
+				'import { navMarker } from "../navigation/index.js";\nexport const x = navMarker;\n',
+		});
+
+		expect(result.exitCode).not.toBe(0);
+		expect(result.output).toContain("ui-header-boundaries");
+	});
+
+	it("rejects src/ui/navigation importing from src/ui/threads", async () => {
+		// Setup: temp fixture where `src/ui/navigation/bad.ts` imports `../threads/index.js`.
+		// Expect: dependency-cruiser fails and names `ui-navigation-boundaries`.
+		const result = await runDepcruiseFixture({
+			"src/ui/threads/index.ts": "export const threadMarker = 1;\n",
+			"src/ui/navigation/bad.ts":
+				'import { threadMarker } from "../threads/index.js";\nexport const x = threadMarker;\n',
+		});
+
+		expect(result.exitCode).not.toBe(0);
+		expect(result.output).toContain("ui-navigation-boundaries");
+	});
+
+	it("rejects src/ui/threads importing from src/ui/file-review", async () => {
+		// Setup: temp fixture where `src/ui/threads/bad.ts` imports `../file-review/index.js`.
+		// Expect: dependency-cruiser fails and names `ui-threads-boundaries`.
+		const result = await runDepcruiseFixture({
+			"src/ui/file-review/index.ts": "export const diffMarker = 1;\n",
+			"src/ui/threads/bad.ts":
+				'import { diffMarker } from "../file-review/index.js";\nexport const x = diffMarker;\n',
+		});
+
+		expect(result.exitCode).not.toBe(0);
+		expect(result.output).toContain("ui-threads-boundaries");
+	});
+
+	it("rejects src/ui/workspace importing from src/ui/file-review", async () => {
+		// Setup: temp fixture where `src/ui/workspace/bad.ts` imports `../file-review/index.js`.
+		// Expect: dependency-cruiser fails and names `ui-workspace-boundaries`.
+		const result = await runDepcruiseFixture({
+			"src/ui/file-review/index.ts": "export const diffMarker = 1;\n",
+			"src/ui/workspace/bad.ts":
+				'import { diffMarker } from "../file-review/index.js";\nexport const x = diffMarker;\n',
+		});
+
+		expect(result.exitCode).not.toBe(0);
+		expect(result.output).toContain("ui-workspace-boundaries");
+	});
+
+	it("rejects src/ui/file-review importing from src/ui/navigation", async () => {
+		// Setup: temp fixture where `src/ui/file-review/bad.ts` imports `../navigation/index.js`.
+		// Expect: dependency-cruiser fails and names `ui-file-review-boundaries`.
+		const result = await runDepcruiseFixture({
+			"src/ui/navigation/index.ts": "export const navMarker = 1;\n",
+			"src/ui/file-review/bad.ts":
+				'import { navMarker } from "../navigation/index.js";\nexport const x = navMarker;\n',
+		});
+
+		expect(result.exitCode).not.toBe(0);
+		expect(result.output).toContain("ui-file-review-boundaries");
+	});
+
+	it("rejects UI leaf utilities importing feature folders", async () => {
+		// Setup: temp fixture where `src/ui/markdown/bad.ts` imports `../threads/index.js`.
+		// Expect: dependency-cruiser fails and names `ui-leaf-utilities-boundaries`.
+		const result = await runDepcruiseFixture({
+			"src/ui/threads/index.ts": "export const threadMarker = 1;\n",
+			"src/ui/markdown/bad.ts":
+				'import { threadMarker } from "../threads/index.js";\nexport const x = threadMarker;\n',
+		});
+
+		expect(result.exitCode).not.toBe(0);
+		expect(result.output).toContain("ui-leaf-utilities-boundaries");
+	});
 });

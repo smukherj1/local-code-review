@@ -1,14 +1,14 @@
 # Implementation Plan — Clean-Slate UI & Backend Simplification
 
-**Status:** Planned  
+**Status:** In Progress  
 **Design spec:** [simplifications.md](./simplifications.md)  
 **Domain specs:** [PRD](../specs/PRD.md) · [DESIGN](../specs/DESIGN.md) · [API](../specs/API.md) · [GLOSSARY](../../GLOSSARY.md)
 
 This plan breaks the clean-slate rebuild in [simplifications.md](./simplifications.md) into 16 small, reviewable milestones grouped into four phases:
 
-1. **Phase 0 (M1–M2) — Clean-Slate Teardown:** Remove obsolete UI code, SSE/EventBus/watcher plumbing, and dropped dependencies (`@tanstack/react-query`, `chokidar`) up front, leaving a minimal blank `WorkspaceShell` and enforcing the new `src/ui/` module boundaries.
+1. **Phase 0 (M1–M2) — Clean-Slate Teardown:** Remove obsolete UI code, SSE/EventBus/watcher plumbing, and dropped dependencies (`@tanstack/react-query`, `chokidar`) up front, leaving a minimal blank `App` and enforcing the new `src/ui/` module boundaries.
 2. **Phase 1 (M3–M6) — Incremental Backend & API Simplifications:** Land each backend/API change in its own self-contained milestone with full unit and integration test coverage before rebuilding the UI on top of the final contracts.
-3. **Phase 2 (M7–M15) — Top-Down UI Rebuild:** Grow the UI incrementally from the blank root shell (`WorkspaceShell`) down through chrome (`ReviewHeader`), navigation (`WorkspaceSidebar`, `FileFinderModal`, `ThreadDirectory`), conversation leaves (`ThreadCard`, `NewThreadComposer`), center-stage views (`WorkspaceOverview`, `FileReviewPane`), and global keyboard shortcuts.
+3. **Phase 2 (M7–M15) — Top-Down UI Rebuild:** Grow the UI incrementally from the blank root shell (`App`) down through chrome (`ReviewHeader`), navigation (`WorkspaceSidebar`, `FileFinderModal`, `ThreadDirectory`), conversation leaves (`ThreadCard`, `NewThreadComposer`), center-stage views (`WorkspaceOverview`, `FileReviewPane`), and global keyboard shortcuts.
 4. **Phase 3 (M16) — End-to-End Verification & Spec Updates:** Replace the Playwright e2e suite for the manual-reload workflow and update all domain specs per `AGENTS.md`.
 
 ### Guiding Principles
@@ -22,13 +22,13 @@ This plan breaks the clean-slate rebuild in [simplifications.md](./simplificatio
 
 ## Milestone Checklist
 
-- [ ] **M1** — Phase 0: UI clean-slate teardown, `markdown/` relocation, blank `WorkspaceShell`, UI boundaries
+- [x] **M1** — Phase 0: UI clean-slate teardown, `markdown/` relocation, blank `App`, UI boundaries
 - [ ] **M2** — Phase 0: Backend teardown — remove SSE, `EventBus`, watcher, `chokidar`, `vcs.ignoredDirs()`
 - [ ] **M3** — Phase 1: Fail-fast missing-Base & per-file line counts (`oldLineCount` / `newLineCount`)
 - [ ] **M4** — Phase 1: Unified `GET /api/v1/ui/snapshot` & snapshot metadata persistence (SQLite v2)
 - [ ] **M5** — Phase 1: Uniform Reviewer mutations, atomic `pendingStatus`, server-side code slicing on `POST /ui/threads`
 - [ ] **M6** — Phase 1: Snapshot-scoped `/api/v1/agent/*`, fail-fast `409 base-missing`, & CLI formatter
-- [ ] **M7** — Phase 2: Root frame & session coordinator (`WorkspaceShell`, `useReviewSession`, blocking screens)
+- [ ] **M7** — Phase 2: Root frame & session coordinator (`App`, `useReviewSession`, blocking screens)
 - [ ] **M8** — Phase 2: Top chrome (`ReviewHeader`, warning banners, `CompleteReviewDialog`)
 - [ ] **M9** — Phase 2: Navigation — `WorkspaceSidebar`, `useSnapshotTree`, & `FileFinderModal`
 - [ ] **M10** — Phase 2: Navigation — `ThreadDirectory` right-hand triage drawer
@@ -43,9 +43,9 @@ This plan breaks the clean-slate rebuild in [simplifications.md](./simplificatio
 
 ## Phase 0 — Clean-Slate Teardown
 
-### M1: UI Clean-Slate Teardown, `markdown/` Relocation, Blank `WorkspaceShell`, & UI Boundaries
+### M1: UI Clean-Slate Teardown, `markdown/` Relocation, Blank `App`, & UI Boundaries
 
-**Goal:** Remove all legacy UI screens, React Query hooks, and SSE client code; preserve `highlight/` and `markdown/`; establish the new `src/ui/` folder boundaries; and mount a blank `WorkspaceShell` so the SPA still builds and serves cleanly.
+**Goal:** Remove all legacy UI screens, React Query hooks, and SSE client code; preserve `highlight/` and `markdown/`; establish the new `src/ui/` folder boundaries; and mount a blank `App` so the SPA still builds and serves cleanly.
 
 **Changes:**
 - **Dependencies:** Remove `@tanstack/react-query` from `package.json` and update `bun.lock`.
@@ -56,8 +56,8 @@ This plan breaks the clean-slate rebuild in [simplifications.md](./simplificatio
   - All files in `src/ui/components/` **except** `Markdown.*`: `CompleteReviewDialog.*`, `Composer.*`, `diff-model.ts`, `DiffView.*`, `FileSidebar.*`, `FuzzyFinder.*`, `KeyboardShortcuts*`, `LineGutter.*`, `ReloadBanner.*`, `RepoStateBanners.*`, `SubmitBar.*`, `ThreadCard.*`, `ThreadPanel.*`, `WorkspaceThreads.*`.
 - **Relocate leaf utility:** Move `src/ui/components/Markdown.tsx`, `Markdown.module.css`, and `Markdown.test.tsx` into `src/ui/markdown/` with an `index.ts` barrel; remove the empty `src/ui/components/` directory.
 - **Blank root shell:**
-  - Create `src/ui/shell/WorkspaceShell.tsx` and `src/ui/shell/index.ts` rendering a minimal placeholder root container (no API calls or state yet).
-  - Update `src/ui/main.tsx` to drop `QueryClientProvider` and render `<WorkspaceShell />` directly (keeping `./global.css` imported so Vite continues emitting both JS and CSS assets).
+  - Create `src/ui/shell/App.tsx` and `src/ui/shell/index.ts` rendering a minimal placeholder root container (no API calls or state yet).
+  - Update `src/ui/main.tsx` to drop `QueryClientProvider` and render `<App />` directly (keeping `./global.css` imported so Vite continues emitting both JS and CSS assets).
 - **Enforce `src/ui/` boundaries in `.dependency-cruiser.cjs`:**
   - `src/ui/shell/` → may import `src/ui/{shell,header,navigation,workspace,file-review,threads,api,highlight,markdown}/` and `src/shared/`.
   - `src/ui/header/`, `src/ui/navigation/`, `src/ui/threads/` → may only import their own folder, leaf utilities (`api/`, `highlight/`, `markdown/`), and `src/shared/`.
@@ -233,7 +233,7 @@ Each UI milestone builds one layer of the component tree in [simplifications.md 
 
 ### M7: Root Frame & Session Coordinator (`src/ui/shell/` + `ReviewMutationContext`)
 
-**Goal:** Build the top-level `WorkspaceShell` and `useReviewSession` hook owning snapshot loading, Review/Thread state, blocking screens, tab unread badge, 3-column layout frame, and `ReviewMutationContext`.
+**Goal:** Build the top-level `App` and `useReviewSession` hook owning snapshot loading, Review/Thread state, blocking screens, tab unread badge, 3-column layout frame, and `ReviewMutationContext`.
 
 **Changes:**
 - **`src/ui/threads/ReviewMutationContext.ts` & `src/ui/threads/index.ts`:**
@@ -247,7 +247,7 @@ Each UI milestone builds one layer of the component tree in [simplifications.md 
   - Owns `activeView` (defaults to `{ kind: "workspace" }` on initial load and after `completeReview` + `reload`), `focus: ThreadFocus | null` with incrementing `seq`, and `applyReviewState(next)` updating `review`, `threads`, `waitingOnReviewer` in place without touching the diff.
   - Updates `document.title` to `(<count>) lcr` when `waitingOnReviewer > 0` and `lcr` when `0`.
   - Implements `submit()` (`POST /ui/submit` → `applyReviewState`) and `completeReview(confirm)` (`POST /ui/review/complete` → resets `activeView` to `workspace` and triggers `reload()`; re-throws `409 open-threads` `UiApiError` so `ReviewHeader` can open its confirmation dialog).
-- **`src/ui/shell/WorkspaceShell.tsx` & `WorkspaceShell.module.css`:**
+- **`src/ui/shell/App.tsx` & `App.module.css`:**
   - Renders blocking screens:
     1. Initial full-screen loading state.
     2. Initial load error screen with **Retry** button.
@@ -255,14 +255,14 @@ Each UI milestone builds one layer of the component tree in [simplifications.md 
   - Once loaded with `diff.kind === "ok"`, wraps the 3-column workspace layout (header slot, left sidebar slot, 100%-height center stage placeholder showing the active destination name, optional right drawer slot) in `ReviewMutationContext.Provider`.
 
 **Tests & Verification:**
-- Add `src/ui/shell/WorkspaceShell.test.tsx` covering initial load, error + retry, missing-Base blocking screen + recovery action, tab title badge, and default `Workspace` destination.
+- Add `src/ui/shell/App.test.tsx` covering initial load, error + retry, missing-Base blocking screen + recovery action, tab title badge, and default `Workspace` destination.
 - Run `npm run verify`.
 
 ---
 
 ### M8: Top Chrome (`src/ui/header/`)
 
-**Goal:** Build `ReviewHeader` with Workspace/Review status, toolbar actions, repository warning banners, and the **Complete Review** confirmation dialog, and wire it into `WorkspaceShell`.
+**Goal:** Build `ReviewHeader` with Workspace/Review status, toolbar actions, repository warning banners, and the **Complete Review** confirmation dialog, and wire it into `App`.
 
 **Changes:**
 - **`src/ui/header/CompleteReviewDialog.tsx` & `.module.css`:**
@@ -274,7 +274,7 @@ Each UI milestone builds one layer of the component tree in [simplifications.md 
     - **Quick Open** (`Ctrl/Cmd+P`, disabled when `warnings.untrackedOverflow`), **Threads** toggle with total Thread count badge, **?** shortcuts button, **Reload** (disabled while `isReloading`), **Submit** with pending `draftCount` badge (disabled at `0` or while `isSubmitting`), and **Complete Review** (rendered only when `review !== null`).
     - Top-of-page warning banners for `warnings.conflicts` (listing conflicted paths), `warnings.untrackedOverflow`, and `sessionActions.actionError`.
   - Handles **Complete Review** click locally: calls `sessionActions.completeReview(false)`; on `UiApiError` with `code === "open-threads"`, opens `CompleteReviewDialog` which confirms via `sessionActions.completeReview(true)`.
-- **Wire into `WorkspaceShell`:** Replace header slot placeholder with `<ReviewHeader />`.
+- **Wire into `App`:** Replace header slot placeholder with `<ReviewHeader />`.
 
 **Tests & Verification:**
 - Add `src/ui/header/ReviewHeader.test.tsx` covering status display, disabled states, warning banners, Submit/Reload triggers, and the Open-Threads confirmation dialog flow.
@@ -299,7 +299,7 @@ Each UI milestone builds one layer of the component tree in [simplifications.md 
   - Centered keyboard-driven fuzzy file picker accepting `tree: SnapshotTreeState`, `onSelectFile`, `onClose`.
   - Calls `tree.load()` on open if `tree.files === null && !tree.isLoading`; displays loading indicator or error + **Retry**.
   - Fuzzy-filters file paths, supports `ArrowUp`/`ArrowDown` navigation, `Enter` or click to open file, `Escape` or backdrop click to dismiss.
-- **Wire into `WorkspaceShell`:** Mount `<WorkspaceSidebar />` in the left column and conditionally mount `<FileFinderModal />` when opened from `ReviewHeader` (and `Ctrl/Cmd+P` once M15 lands, or wire `Ctrl/Cmd+P` locally if convenient).
+- **Wire into `App`:** Mount `<WorkspaceSidebar />` in the left column and conditionally mount `<FileFinderModal />` when opened from `ReviewHeader` (and `Ctrl/Cmd+P` once M15 lands, or wire `Ctrl/Cmd+P` locally if convenient).
 
 **Tests & Verification:**
 - Add `src/ui/navigation/WorkspaceSidebar.test.tsx` and `src/ui/navigation/FileFinderModal.test.tsx` (including lazy load, per-snapshot caching, error/retry, fuzzy ranking, and keyboard selection).
@@ -321,7 +321,7 @@ Each UI milestone builds one layer of the component tree in [simplifications.md 
   - Sort toggle: Latest activity (default, by newest Comment timestamp) vs. Thread `#id`.
   - Each row shows `#id`, Open/Resolved status, Outdated badge, `Waiting on` badge, location (`Workspace` or `curPath:curStart[-curEnd]`), and a one-line preview of the latest Comment, highlighting `focusedThreadId`.
   - Clicking a Thread calls `onSelectThread(thread.id)`.
-- **Wire into `WorkspaceShell`:**
+- **Wire into `App`:**
   - Add `selectThread(threadId)` in `useReviewSession`: resolves the Thread's destination (`workspace` vs `file` at `curPath`), switches `activeView`, and increments `focus = { threadId, seq: prev + 1 }`.
   - Conditionally render `<ThreadDirectory />` in the right drawer slot when `isThreadDrawerOpen` is `true`.
 
@@ -369,7 +369,7 @@ Each UI milestone builds one layer of the component tree in [simplifications.md 
   - Displays a **New Workspace Thread** button toggling an inline `<NewThreadComposer target={{ kind: "workspace" }} />`.
   - Renders each Workspace Thread via `<ThreadCard thread={t} isFocused={focus?.threadId === t.id} />`, or a concise empty state when none exist.
   - Auto-scrolls the targeted `ThreadCard` into view whenever `focus` updates (keyed on `focus.seq`).
-- **Wire into `WorkspaceShell`:** Render `<WorkspaceOverview />` in the center stage when `activeView.kind === "workspace"`.
+- **Wire into `App`:** Render `<WorkspaceOverview />` in the center stage when `activeView.kind === "workspace"`.
 - **Restore bundle check:** Restore `expect(jsFiles.length).toBeGreaterThan(1)` in `tests/integration/ui-bundle.test.ts` (now that `WorkspaceOverview` → `ThreadCard` → `Markdown` → `highlight` is included in the production bundle).
 
 **Tests & Verification:**
@@ -430,7 +430,7 @@ Each UI milestone builds one layer of the component tree in [simplifications.md 
     3. **Binary or submodule change:** shows non-text summary + Thread/Comment count (collapsed by default, with **Show threads** toggle when Threads exist).
     4. **Unchanged file (`file.diff === null`):** loads full text on demand (with oversized confirmation + **Load anyway** for `too-large`, and binary/missing notice if applicable) and renders `DiffViewport` in full-file mode.
   - Resets transient line selection, open composer, and expanded gaps on file switch while preserving Unified/Split mode and per-snapshot content cache.
-- **Wire into `WorkspaceShell`:** Render `<FileReviewPane />` in the center stage when `activeView.kind === "file"`.
+- **Wire into `App`:** Render `<FileReviewPane />` in the center stage when `activeView.kind === "file"`.
 
 **Tests & Verification:**
 - Add `src/ui/file-review/useFileContent.test.ts` (caching across file switches, cache clear on Reload, renamed Base-side reads) and `src/ui/file-review/FileReviewPane.test.tsx` (all 4 file states, Unified/Split toggle, line/range click selection, inline Thread rendering, context expansion, collapsed/binary toggles, `j`/`k`/`c` navigation).
@@ -455,7 +455,7 @@ Each UI milestone builds one layer of the component tree in [simplifications.md 
     - `?` — toggle `KeyboardShortcutsDialog`
 - **`src/ui/shell/KeyboardShortcutsDialog.tsx` & `.module.css`:**
   - Accessible modal listing all global and file-local (`j`/`k`, `c`) shortcuts; closes on `Escape`, `?`, or backdrop click.
-- **Wire into `WorkspaceShell`:** Connect `useGlobalShortcuts` and `KeyboardShortcutsDialog` (and `ReviewHeader`'s **?** button).
+- **Wire into `App`:** Connect `useGlobalShortcuts` and `KeyboardShortcutsDialog` (and `ReviewHeader`'s **?** button).
 
 **Tests & Verification:**
 - Add `src/ui/shell/KeyboardShortcuts.test.tsx` testing every shortcut, input/modal suppression, `untrackedOverflow` suppression of `Ctrl/Cmd+P`, and `r` resolve toggle.
