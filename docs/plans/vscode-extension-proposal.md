@@ -154,7 +154,7 @@ A concise (~15-line) skill instructing agents: when asked to address review feed
    - Replace `docs/specs/PRD.md`, `docs/specs/DESIGN.md`, `GLOSSARY.md`, and `docs/adr/` to reflect the simplified file-backed VS Code + CLI architecture (and remove `docs/specs/API.md`, `docs/plans/simplifications.md`, and `docs/plans/simplifications-impl-plan.md`).
 2. ~~**Spike VS Code `git:` URI handling:**~~ *(Done)*
    - Confirm `CommentingRangeProvider` and `CommentThread` re-attachment on `git:` URIs for unstaged, staged, and deleted files.
-3. **Build the clean-slate implementation (replacing existing `src/`):**
+3. ~~**Build the clean-slate implementation (replacing existing `src/`):**~~ *(Done)*
    - **Store module:** git-dir discovery, schema validation, atomic read/write of `comments.json`.
    - **CLI (`lcr`):** `list`, `resolve`, `clear` + unit tests.
    - **VS Code extension:** `CommentController`, `file:`/`git:` mapping, `fs.watch` sync, clear commands + unit tests for pure projection/mapping logic.

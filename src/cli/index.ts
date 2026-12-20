@@ -1,51 +1,53 @@
 import { Command, CommanderError } from "commander";
 import {
-	API_PREFIX,
-	type FindServerOptions,
-	PACKAGE_VERSION,
-	type ServerHandle,
-	type StartResult,
-	type StartServerOptions,
-	type TextSink,
-} from "../shared/index.js";
-import { registerAgentCommands } from "./agent.js";
-import { registerSkillCommands } from "./skill.js";
+	clearComments,
+	readComments,
+	resolveComments,
+	resolveWorkspace,
+	StoreError,
+} from "../store/index.js";
+import { formatCommentListJson, formatCommentListText } from "./format.js";
+
+/** Strict pattern matching a positive base-10 integer Comment ID. */
+const POSITIVE_INT_PATTERN = /^[1-9]\d*$/;
+
+/** CLI package version reported by `lcr --version`. */
+const CLI_VERSION = "0.0.1";
 
 /**
- * Everything the CLI needs from the outside world, injected so tests can replace it.
+ * Minimal writable text destination injected into the CLI for testability.
  */
-export type CliDeps = {
-	/** Starts the server, or reports the running one (`server/main.ts`). */
-	readonly startServer: (options: StartServerOptions) => Promise<StartResult>;
-	/** Finds the healthy server for a directory's Workspace (`server/main.ts`). */
-	readonly findRunningServer: (
-		cwd: string,
-		options?: FindServerOptions,
-	) => Promise<ServerHandle>;
-	/** Standard output: command results and help. */
-	readonly stdout: TextSink;
-	/** Standard error: errors, the server URL and server logs. */
-	readonly stderr: TextSink;
-	/** Standard input, read by commands that take a body from `-` (M7). */
-	readonly stdin: NodeJS.ReadableStream;
-	/** Process environment. */
-	readonly env: Readonly<Record<string, string | undefined>>;
-	/** Directory the command runs in; its Workspace is used. */
-	readonly cwd: string;
+export type TextSink = {
+	/** Appends text to the output stream. */
+	write(chunk: string): unknown;
 };
 
 /**
- * Runs the lcr CLI.
+ * External dependencies injected into `runCli`.
+ */
+export type CliDeps = {
+	/** Standard output destination for command results and help text. */
+	readonly stdout: TextSink;
+	/** Standard error destination for diagnostics. */
+	readonly stderr: TextSink;
+	/** Working directory used to locate the enclosing git Workspace. */
+	readonly cwd: string;
+};
+
+/** Mutable container capturing exit codes returned by Commander actions. */
+type RunState = { exitCode: number };
+
+/**
+ * Executes the `lcr` CLI (`list`, `resolve`, `clear`).
  *
- * Bare `lcr` prints help that mentions `lcr server start` and starts nothing (W8).
- * `lcr server start` runs the server in the foreground until it stops.
+ * Bare `lcr` prints help and exits `0`. Errors are written to `deps.stderr` prefixed with `lcr: `.
  *
  * @param argv - Process argument vector (typically `process.argv`).
- * @param deps - Injected server functions, streams, environment and directory.
- * @returns Exit code: 0 on success, non-zero on failure. Failures print `lcr: <message>` to stderr.
+ * @param deps - Injected output streams and working directory.
+ * @returns Exit code (`0` on success, non-zero on failure).
  */
 export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
-	const state = { exitCode: 0 };
+	const state: RunState = { exitCode: 0 };
 	const program = buildProgram(deps, state);
 
 	if (argv.length <= 2) {
@@ -57,151 +59,133 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
 		await program.parseAsync(argv);
 		return state.exitCode;
 	} catch (error) {
-		// Commander has already printed its own message (help, version, usage errors).
 		if (error instanceof CommanderError) {
 			return error.exitCode;
 		}
-		deps.stderr.write(`lcr: ${errorMessage(error)}\n`);
+		deps.stderr.write(`lcr: ${formatErrorMessage(error)}\n`);
 		return 1;
 	}
 }
 
 /**
- * Mutable exit code set by command actions, since commander actions return nothing.
- */
-type RunState = { exitCode: number };
-
-/**
- * Constructs the commander program with its output routed to `deps`.
+ * Constructs the Commander program with subcommands routed to `deps`.
  */
 function buildProgram(deps: CliDeps, state: RunState): Command {
 	const program = new Command()
 		.name("lcr")
-		.version(PACKAGE_VERSION)
-		.description("Local code review. Run `lcr server start` to begin.")
-		// Subcommands created below inherit both settings, so commander never calls
-		// `process.exit` or writes to the real streams.
+		.version(CLI_VERSION)
+		.description("Local code review CLI sharing <git-dir>/lcr/comments.json.")
+		// Subcommands inherit both settings so Commander never exits the host process.
 		.exitOverride()
 		.configureOutput({
 			writeOut: (text) => deps.stdout.write(text),
 			writeErr: (text) => deps.stderr.write(text),
 		});
 
-	const server = program
-		.command("server")
-		.description("Manage the local review server");
-
-	server
-		.command("start")
-		.description("Start the review server for this Workspace")
-		.option("--no-open-browser", "Do not open the browser automatically")
-		.action(async (opts: { openBrowser: boolean }) => {
-			state.exitCode = await serverStart(deps, opts.openBrowser);
+	program
+		.command("list")
+		.description("List review comments")
+		.option("--all", "Include resolved comments", false)
+		.option("--json", "Output comments as a JSON array", false)
+		.action(async (options: { all: boolean; json: boolean }) => {
+			state.exitCode = await runListCommand(deps, options);
 		});
 
-	server
-		.command("stop")
-		.description("Stop the review server for this Workspace")
-		.action(async () => {
-			state.exitCode = await serverStop(deps);
+	program
+		.command("resolve")
+		.description("Mark one or more comments as resolved")
+		.argument("<ids...>", "Positive integer comment IDs to resolve")
+		.action(async (rawIds: string[]) => {
+			state.exitCode = await runResolveCommand(deps, rawIds);
 		});
 
-	registerAgentCommands(program, deps, (code) => {
-		state.exitCode = code;
-	});
-
-	registerSkillCommands(program, deps, (code) => {
-		state.exitCode = code;
-	});
+	program
+		.command("clear")
+		.description("Delete all comments, or only resolved comments")
+		.option("--resolved", "Delete only resolved comments", false)
+		.action(async (options: { resolved: boolean }) => {
+			state.exitCode = await runClearCommand(deps, options);
+		});
 
 	return program;
 }
 
 /**
- * Runs `lcr server start`: starts the server and waits until it closes, or reports the
- * running one and returns at once (W2, W3).
- *
- * @returns Exit code 0.
+ * Implements `lcr list [--all] [--json]`.
  */
-async function serverStart(
+async function runListCommand(
 	deps: CliDeps,
-	openBrowser: boolean,
+	options: { readonly all: boolean; readonly json: boolean },
 ): Promise<number> {
-	const result = await deps.startServer({
-		cwd: deps.cwd,
-		openBrowser,
-		log: deps.stderr,
-		env: deps.env,
-	});
-	if (!result.alreadyRunning) {
-		await result.closed;
-	}
+	const workspace = await resolveWorkspace(deps.cwd);
+	const store = await readComments(workspace.storeFile);
+	const matching = options.all
+		? store.comments
+		: store.comments.filter((comment) => comment.status === "open");
+
+	deps.stdout.write(
+		options.json
+			? formatCommentListJson(matching)
+			: formatCommentListText(matching),
+	);
 	return 0;
 }
 
 /**
- * Runs `lcr server stop` by calling `POST control/shutdown` (DESIGN §5.7). It skips the
- * version check so an old server can always be stopped. With no server running it reports
- * that and succeeds, so stopping is idempotent.
- *
- * @returns Exit code 0 when the server stopped or none was running.
- * @throws {Error} If the shutdown request fails.
+ * Implements `lcr resolve <id> [id...]`.
  */
-async function serverStop(deps: CliDeps): Promise<number> {
-	let handle: ServerHandle;
-	try {
-		handle = await deps.findRunningServer(deps.cwd, {
-			checkVersion: false,
-			env: deps.env,
-		});
-	} catch (error) {
-		if (isNoServerError(error)) {
-			deps.stderr.write("lcr: no server is running in this Workspace\n");
-			return 0;
-		}
-		throw error;
-	}
+async function runResolveCommand(
+	deps: CliDeps,
+	rawIds: readonly string[],
+): Promise<number> {
+	const ids = rawIds.map(parseCommentId);
+	const workspace = await resolveWorkspace(deps.cwd);
+	await resolveComments(workspace.storeFile, ids);
+	return 0;
+}
 
-	const response = await fetch(
-		`${handle.baseUrl}${API_PREFIX}/control/shutdown`,
-		{
-			method: "POST",
-			headers: { authorization: `Bearer ${handle.token}` },
-		},
-	).catch((error: unknown) => {
-		throw new Error(`failed to reach the server at ${handle.baseUrl}`, {
-			cause: error,
-		});
-	});
-	if (!response.ok) {
-		throw new Error(
-			`the server refused to stop (HTTP ${response.status}): ${await response.text()}`,
+/**
+ * Implements `lcr clear [--resolved]`.
+ */
+async function runClearCommand(
+	deps: CliDeps,
+	options: { readonly resolved: boolean },
+): Promise<number> {
+	const workspace = await resolveWorkspace(deps.cwd);
+	await clearComments(workspace.storeFile, { resolvedOnly: options.resolved });
+	return 0;
+}
+
+/**
+ * Strictly parses a positive base-10 integer Comment ID.
+ *
+ * @throws {StoreError} With code `"invalid-input"` for non-integer, zero, or negative arguments.
+ */
+function parseCommentId(raw: string): number {
+	if (!POSITIVE_INT_PATTERN.test(raw)) {
+		throw new StoreError(
+			"invalid-input",
+			`Invalid comment id "${raw}" (expected a positive integer).`,
 		);
 	}
-	deps.stderr.write(`lcr: stopped the server for ${handle.workspace}\n`);
-	return 0;
+	const value = Number(raw);
+	if (!Number.isSafeInteger(value)) {
+		throw new StoreError(
+			"invalid-input",
+			`Comment id "${raw}" is outside the safe integer range.`,
+		);
+	}
+	return value;
 }
 
 /**
- * Reports whether `error` is the "no server running" lookup failure.
+ * Formats an error and its cause chain into a concise single-line message.
  */
-function isNoServerError(error: unknown): boolean {
-	return (
-		typeof error === "object" &&
-		error !== null &&
-		(error as { code?: unknown }).code === "no-server"
-	);
-}
-
-/**
- * Extracts a printable message from any thrown value, followed by the messages of its
- * `cause` chain so the root failure is visible.
- */
-function errorMessage(error: unknown): string {
+function formatErrorMessage(error: unknown): string {
 	if (!(error instanceof Error)) {
 		return String(error);
 	}
 	return error.cause === undefined
 		? error.message
-		: `${error.message} (${errorMessage(error.cause)})`;
+		: `${error.message} (${formatErrorMessage(error.cause)})`;
 }
