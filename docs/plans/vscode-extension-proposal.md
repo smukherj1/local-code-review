@@ -148,7 +148,44 @@ A concise (~15-line) skill instructing agents: when asked to address review feed
 
 ---
 
-## 8. Next Steps
+## 8. E2E Test Cases to Cover
+
+Run against a real VS Code instance (Extension Development Host / Extension Host integration harness) and the built `dist/lcr.js` CLI in a throwaway git repository:
+
+1. **Activation & menu wiring (smoke)**
+   - Activates cleanly inside a git repo and stays quiet (no errors) in a non-git folder.
+   - Registers all `lcr.*` commands declared in `package.json`.
+   - Clicking the gutter `+` on a supported line opens a draft comment box showing the inline **Add Comment** button (`comments/commentThread/context` with `commentThreadIsEmpty` and `group: "inline"`).
+2. **Comment creation & CLI pointers (unstaged diff)**
+   - Single-line `after` comment (`file:` side) → `lcr list` prints `#<id> <path>:<line>`.
+   - Multi-line range `after` comment → `lcr list` prints `#<id> <path>:<start>-<end>`.
+   - Single-line and multi-line `before` comments (`git:` `ref: "~"`) → `lcr list` prints `#<id> <path>:<line> (before)` / `#<id> <path>:<start>-<end> (before)`.
+   - `lcr list --json` matches the stored objects (`id`, `path`, `side`, `startLine`, `endLine`, `body`, `status`).
+   - `git status` remains clean (all state lives in `<git-dir>/lcr/comments.json`).
+3. **Staged, deleted, untracked & out-of-scope URIs**
+   - Staged modification (`git:` `ref: "HEAD"` left, `git:` `ref: ""` right): creating comments works on both panes, and existing comments dynamically rebind when switching between unstaged and staged diffs without duplicating threads.
+   - Unstaged and staged deletions (`git:` `ref: "HEAD"`): creating and viewing `before` comments works without `FileNotFound`.
+   - Staged addition (`git:` `ref: ""`) and untracked file (`file:`): creating and viewing `after` comments works.
+   - Out-of-scope URIs (outside repo root, commit-SHA `git:` refs, submodules): no commenting ranges offered.
+4. **Live sync (CLI → VS Code via `fs.watch`)**
+   - Watcher attaches even when `<git-dir>/lcr/` does not exist at activation time.
+   - `lcr resolve <id>` collapses the corresponding thread live in VS Code (state `Resolved`), removes it from `lcr list`, and retains it in `lcr list --all`.
+   - `lcr clear --resolved` removes only resolved threads in VS Code while leaving open threads intact.
+   - `lcr clear` removes all threads in VS Code and resets `nextId` to `1` (confirmed on the next created comment).
+5. **Inline thread lifecycle (VS Code UI → Store → CLI)**
+   - Existing threads have `canReply = false` (no reply input box).
+   - **Resolve** and **Reopen** buttons in the thread title bar toggle thread collapse state and persist to `comments.json` (`lcr list` / `lcr list --all`).
+   - **Edit → Save** persists the updated body and exits edit mode; **Edit → Cancel** restores the previously saved body and leaves `comments.json` unchanged.
+   - **Delete** removes the thread and deletes the comment from `comments.json`.
+   - **LCR: Clear Resolved Comments** and **LCR: Clear All Comments** work from both the **Comments** panel toolbar and the Command Palette.
+6. **Persistence, navigation & worktree isolation**
+   - Reloading the VS Code window re-hydrates all comments with their persisted `open` (expanded) / `resolved` (collapsed) states.
+   - Clicking an entry in VS Code's built-in **Comments** panel opens and focuses the matching file/diff and line range.
+   - Two linked git worktrees opened in separate windows isolate their `<git-dir>/lcr/comments.json` stores (no cross-worktree leakage).
+
+---
+
+## 9. Next Steps
 
 1. ~~**Rewrite domain specs & clean up old plans:**~~ *(Done)*
    - Replace `docs/specs/PRD.md`, `docs/specs/DESIGN.md`, `GLOSSARY.md`, and `docs/adr/` to reflect the simplified file-backed VS Code + CLI architecture (and remove `docs/specs/API.md`, `docs/plans/simplifications.md`, and `docs/plans/simplifications-impl-plan.md`).
@@ -160,6 +197,6 @@ A concise (~15-line) skill instructing agents: when asked to address review feed
    - **VS Code extension:** `CommentController`, `file:`/`git:` mapping, `fs.watch` sync, clear commands + unit tests for pure projection/mapping logic.
    - **Agent skill:** minimal `skill/SKILL.md`.
 4. **End-to-end verification in VS Code:**
-   - Review an uncommitted diff, create `after` and `before` line/range comments, run `lcr list` and `lcr resolve` from an agent/terminal, confirm threads collapse live in VS Code, and verify reopen/edit/delete/clear.
+   - Execute the E2E test cases in [§8](#8-e2e-test-cases-to-cover) (automating against the VS Code Extension Host where feasible, plus manual UI verification for menu buttons and diff/panel interactions).
 5. **Tooling & packaging:**
    - Wire lint, typecheck, build, and tests into `npm run verify`, plus CLI and `.vsix` packaging scripts.

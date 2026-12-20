@@ -74,7 +74,8 @@
 			"comments/commentThread/context": [
 				{
 					"command": "lcr.createComment",
-					"when": "commentController == lcr && commentThread == ''"
+					"when": "commentController == lcr && commentThreadIsEmpty",
+					"group": "inline"
 				}
 			],
 			"comments/commentThread/title": [
