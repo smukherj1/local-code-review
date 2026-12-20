@@ -1,81 +1,61 @@
 # Local Code Review
 
-A locally-run tool for a person to review uncommitted code changes in their repository and iterate on them with a coding agent through comment threads.
+A lightweight, turn-based tool for a person to leave inline feedback on uncommitted changes in their editor and hand those notes off to a coding agent via minimal code pointers.
 
 ## Language
 
 ### Participants
 
 **Reviewer**:
-A participant — human or agent — who gives feedback on the changes by opening Threads.
+The human inspecting changes in the editor who creates, edits, deletes, resolves, reopens, and clears **Comments**.
 _Avoid_: User, human (as a role name)
 
 **Author**:
-A participant — usually a coding agent — who responds to Threads and changes the code accordingly.
+The coding agent (or person) reading **Comments** via their **Pointers**, editing code outside `lcr`, and marking items **Resolved**.
 _Avoid_: Agent (as a role name), assistant, implementer
 
 ### Scope
 
 **Workspace**:
-The single directory a running server watches; everything reviewed belongs to exactly one Workspace.
-_Avoid_: Session, project, repo (when meaning the watched directory)
+The git working tree being reviewed; each linked worktree is its own isolated **Workspace**.
+_Avoid_: Session, project, repo (when meaning the active working tree)
 
-**Review**:
-An ongoing conversation between Reviewers and Authors about the current changes in a Workspace; a Workspace has at most one active Review.
-_Avoid_: Session, PR, changeset
+**Side**:
+Which version of a file a **Comment** attaches to: **After** or **Before**.
+_Avoid_: Pane, column, half
 
-**Completed Review**:
-A Review a human Reviewer has explicitly ended; it is kept as read-only history.
-_Avoid_: Closed review, archived review
+**After**:
+The **Side** representing the current working-tree version of a file.
+_Avoid_: New side, right side, head
 
-**Base**:
-The commit the Review's diff is measured against, pinned when the Review starts; in a repo with no commits, the empty tree.
-_Avoid_: HEAD (it may diverge from HEAD), target
+**Before**:
+The **Side** representing the prior git revision of a file shown on the left side of a diff.
+_Avoid_: Old side, left side, base
 
-### Conversation
-
-**Thread**:
-A conversation within a Review, attached either to a line range in a file or to the Workspace as a whole.
-_Avoid_: Conversation, discussion
-
-**Line Thread**:
-A Thread attached to a specific line or range of lines in any file of the Workspace, changed or not.
-_Avoid_: Inline comment, code comment
-
-**Outdated**:
-A flag on a Line Thread whose original lines can no longer be located in the current code; independent of the Thread's status.
-_Avoid_: Stale, orphaned, detached
-
-**Workspace Thread**:
-A Thread not attached to any file, about the changes overall; a Review may have many.
-_Avoid_: General comment, overall thread, review summary
+### Feedback
 
 **Comment**:
-A single message in a Thread, authored by a human or an agent.
-_Avoid_: Reply (as a distinct type), note, message
+A single reviewer note attached to a **Line Range** on a specific **Side** of a file in a **Workspace**, carrying a numeric identifier and a **Status**.
+_Avoid_: Thread, reply, conversation, discussion
 
-**Draft**:
-A Comment a Reviewer has written, or a resolve or reopen they have chosen, that is not yet sent; no other participant can see it.
-_Avoid_: Pending comment, unsent comment
+**Line Range**:
+The inclusive one-based start and end line numbers identifying where a **Comment** attaches (a single line when start equals end).
+_Avoid_: Anchor, span, selection, hunk
 
-**Submission**:
-The act of sending all of a Reviewer's current Drafts as one batch, and the batch itself, which the future Since last Submission view compares against.
-_Avoid_: Round, send, batch
+**Pointer**:
+The compact file-path and **Line Range** reference (marked when on the **Before** **Side**) presented to an **Author** without embedded source code.
+_Avoid_: Citation, snippet, link, reference
 
-### Thread status
+### Status
+
+**Status**:
+The lifecycle state of a **Comment**: either **Open** or **Resolved**.
+_Avoid_: State, stage, phase
 
 **Open**:
-A Thread whose conversation is still in progress.
-_Avoid_: Active, unresolved (as a status name), pending
+A **Comment** that still needs attention from the **Author** or verification from the **Reviewer**.
+_Avoid_: Active, unresolved, pending
 
 **Resolved**:
-A Thread a participant has concluded; any participant may resolve it and any participant may reopen it.
-_Avoid_: Closed, completed, addressed, done
-
-**Waiting on**:
-The role that must act next on an Open Thread, derived from its latest submitted Comment: the Author if a Reviewer wrote it, the Reviewer if an Author wrote it. Resolving and reopening never count.
-_Avoid_: Assigned to, owner, blocked on
-
-**To-do list**:
-The Open Threads in the active Review that are waiting on a given participant; an Author's to-do list is what it works through.
-_Avoid_: Inbox, queue, pending (as a noun)
+A **Comment** marked as addressed; it remains visible in collapsed form until reopened or cleared.
+_Avoid_: Closed, completed, done, archived

@@ -6,7 +6,6 @@ Documents describing the current state are in docs/specs. Always update these af
 
 - [PRD](docs/specs/PRD.md)
 - [Technical design](docs/specs/DESIGN.md)
-- [API reference](docs/specs/API.md)
 - [Glossary](GLOSSARY.md)
 - [ADRs](docs/adr)
 

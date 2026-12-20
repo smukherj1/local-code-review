@@ -147,7 +147,7 @@ A concise (~15-line) skill instructing agents: when asked to address review feed
 
 ## 8. Next Steps
 
-1. **Rewrite domain specs & clean up old plans:**
+1. ~~**Rewrite domain specs & clean up old plans:**~~ *(Done)*
    - Replace `docs/specs/PRD.md`, `docs/specs/DESIGN.md`, `GLOSSARY.md`, and `docs/adr/` to reflect the simplified file-backed VS Code + CLI architecture (and remove `docs/specs/API.md`, `docs/plans/simplifications.md`, and `docs/plans/simplifications-impl-plan.md`).
 2. **Spike VS Code `git:` URI handling:**
    - Confirm `CommentingRangeProvider` and `CommentThread` re-attachment on `git:` URIs for unstaged, staged, and deleted files.
