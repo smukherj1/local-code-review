@@ -132,9 +132,29 @@ Why was the retry backoff removed?
 
 - Register a single `CommentController` with a `CommentingRangeProvider` covering:
   - Workspace `file:` documents → `side: "after"`, `path` relative to repo root (POSIX separators).
-  - Workspace `git:` documents (VS Code's built-in Source Control diff) → `side: "before"`, `path` decoded from the document URI.
+  - Workspace `git:` documents (VS Code's built-in Source Control diff) with JSON `{ path, ref }` query and no `submoduleOf` inside the repo root:
+    - `ref === "~"` or `ref === "HEAD"` → `side: "before"`.
+    - `ref === ""` (git index; right pane of staged diff or staged new file) → `side: "after"`.
+    - All other refs (commit SHAs, merge conflict stages `~1`/`~2`/`~3`, submodules) → return `[]` (out of scope for v1).
 - **Line-number conversion:** Convert between VS Code's 0-based `Range` and the store's 1-based inclusive `startLine`/`endLine`.
-- **URI spike prerequisite:** VS Code's built-in Git extension encodes `{ path, ref }` in the `git:` URI query string (index vs. `HEAD` for unstaged and staged diffs). Verify the exact URIs emitted for unstaged, staged, and deleted files before finalizing `git:` URI construction and re-attachment so **Comments** panel jumps open the expected diff tab reliably.
+- **Verified `git:` URI format & Source Control mapping (VS Code 1.151.1 `vscode.git`):**
+  - `toGitUri` constructs `scheme: "git"`, `path: fileUri.path`, `query: JSON.stringify({ path: fileUri.fsPath, ref })` (keys ordered `path`, `ref`; submodules add `submoduleOf`).
+  - VS Code matches `CommentThread.uri` to open editors (including diff panes) and Comments-panel reveals via `extUri.isEqual`, which requires exact `query` equality.
+
+| Source Control change | Left / single URI | Right URI |
+|---|---|---|
+| Unstaged modification (`MODIFIED`) | `git:` `ref: "~"` (`before`) | `file:` (`after`) |
+| Staged modification (`INDEX_MODIFIED`) | `git:` `ref: "HEAD"` (`before`) | `git:` `ref: ""` (`after`) |
+| Staged rename (`INDEX_RENAMED`) | `git:` original path `ref: "HEAD"` (`before`) | `git:` new path `ref: ""` (`after`) |
+| Staged addition (`INDEX_ADDED`) | `git:` `ref: ""` (`after`) | — |
+| Unstaged & staged deletion (`DELETED`, `INDEX_DELETED`) | `git:` `ref: "HEAD"` (`before`) | — |
+| Untracked (`UNTRACKED`) | `file:` (`after`) | — |
+
+  - `GitFileSystemProvider` resolves `ref: "~"` to `""` (index) if the file is in `indexChanges` and otherwise `"HEAD"`. On a staged deletion (`INDEX_DELETED`), `ref: "~"` fails with `FileNotFound` because the file is absent from the index; `ref: "HEAD"` is required.
+- **Target URI selection & dynamic re-attachment (no `comments.json` schema changes needed):**
+  - For `side: "before"`: if an open document in `vscode.workspace.textDocuments` matches `path` with `ref` in `{"~", "HEAD"}`, attach the thread to that exact URI. Otherwise default to `ref: "HEAD"` when the working-tree file does not exist (deleted files) and `ref: "~"` when it exists (unstaged modifications).
+  - For `side: "after"`: default to `Uri.file(absPath)`. If the comment is created in or only open under a `git:` `ref: ""` document (staged diff right pane / staged addition) with no open `file:` document, attach to that `git:` URI.
+  - Listen to `vscode.workspace.onDidOpenTextDocument` and rebind existing threads for the opened document's repo-relative `path` and `side` when the opened URI's `ref` or scheme differs from the thread's current URI, keeping one `CommentThread` per stored `Comment`.
 
 ### 5.2 Pure projection and mapping layer
 

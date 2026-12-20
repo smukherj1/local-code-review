@@ -141,7 +141,10 @@ A concise (~15-line) skill instructing agents: when asked to address review feed
 
 ## 7. Technical Detail to Verify First
 
-- **VS Code `git:` URI query format:** VS Code's built-in Git extension encodes `{ path, ref }` in the `git:` URI query (e.g., index vs. `HEAD` for unstaged and staged diffs). Verify the exact URIs emitted for unstaged, staged, and deleted files in a short spike so `side: "before"` threads attach cleanly to the diff tabs Source Control opens and jump reliably from the Comments panel.
+- **VS Code `git:` URI query format (verified against VS Code 1.151.1):**
+  - `toGitUri` produces `scheme: "git"`, `path: fileUri.path`, `query: JSON.stringify({ path: fileUri.fsPath, ref })` (with `submoduleOf` added for submodules).
+  - Unstaged diffs use `ref: "~"` (`before`) vs. `file:` (`after`); staged diffs use `ref: "HEAD"` (`before`) vs. `ref: ""` (`after`, git index); staged additions use `ref: ""` (`after`); unstaged and staged deletions use `ref: "HEAD"` (`before`, since `ref: "~"` fails with `FileNotFound` on staged deletions).
+  - VS Code matches `CommentThread.uri` via `extUri.isEqual`, which requires exact `query` equality. The extension therefore selects default refs based on working-tree existence and rebinds threads on `onDidOpenTextDocument` without changing `comments.json`. See [DESIGN.md §5.1](../specs/DESIGN.md#51-commentcontroller-and-uri-mapping) for the full table and rules.
 
 ---
 
@@ -149,7 +152,7 @@ A concise (~15-line) skill instructing agents: when asked to address review feed
 
 1. ~~**Rewrite domain specs & clean up old plans:**~~ *(Done)*
    - Replace `docs/specs/PRD.md`, `docs/specs/DESIGN.md`, `GLOSSARY.md`, and `docs/adr/` to reflect the simplified file-backed VS Code + CLI architecture (and remove `docs/specs/API.md`, `docs/plans/simplifications.md`, and `docs/plans/simplifications-impl-plan.md`).
-2. **Spike VS Code `git:` URI handling:**
+2. ~~**Spike VS Code `git:` URI handling:**~~ *(Done)*
    - Confirm `CommentingRangeProvider` and `CommentThread` re-attachment on `git:` URIs for unstaged, staged, and deleted files.
 3. **Build the clean-slate implementation (replacing existing `src/`):**
    - **Store module:** git-dir discovery, schema validation, atomic read/write of `comments.json`.
